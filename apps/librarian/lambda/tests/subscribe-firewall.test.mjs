@@ -136,7 +136,10 @@ test('a weekly form post without a token is refused by default; Thingy sign-in i
         const { status, body } = await postAuth({ action, email: 'reader@example.com', source: 'hero' });
         assert.equal(status, 403, action);
         assert.equal(body.status, 'turnstile_failed');
-        assert.match(body.error, /confirm this request came from a person/);
+        assert.equal(
+          body.error,
+          'We couldn’t confirm you’re not a bot. Reload the page and try again, or email jamie@thingelstad.com.'
+        );
         assert.deepEqual(seen, [], `${action}: nothing reaches Buttondown`);
       },
       null

@@ -783,8 +783,9 @@ function turnstileRefusal(event: LibrarianHttpEvent) {
     403,
     {
       status: 'turnstile_failed',
-      error:
-        'We couldn’t confirm this request came from a person. Reload the page and try again, or email jamie@thingelstad.com.'
+      // One sentence on every site that shows it (Jamie, 2026-11-28); the
+      // jamie@ tail stays where it was until Jamie decides on a fallback.
+      error: 'We couldn’t confirm you’re not a bot. Reload the page and try again, or email jamie@thingelstad.com.'
     },
     event
   );

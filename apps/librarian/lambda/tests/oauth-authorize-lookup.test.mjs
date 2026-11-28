@@ -75,12 +75,12 @@ function fakeTable(pendingStatus) {
 }
 
 // Buttondown answers every lookup with `status`; nothing else is fetched.
-async function withFlow(pendingStatus, buttondownStatus, run) {
+async function withFlow(pendingStatus, buttondownStatus, run, turnstileMode = 'off') {
   const keys = ['TABLE_NAME', 'BUTTONDOWN_API_KEY', 'TURNSTILE_MODE_MCP', 'LIBRARIAN_RUNTIME_SECRET_ID'];
   const prior = { fetch: globalThis.fetch, env: Object.fromEntries(keys.map((key) => [key, process.env[key]])) };
   process.env.TABLE_NAME = 'test-table';
   process.env.BUTTONDOWN_API_KEY = 'test-key';
-  process.env.TURNSTILE_MODE_MCP = 'off';
+  process.env.TURNSTILE_MODE_MCP = turnstileMode;
   delete process.env.LIBRARIAN_RUNTIME_SECRET_ID;
   const seen = [];
   globalThis.fetch = async (url) => {
@@ -150,6 +150,31 @@ test('email step: an address that is not a subscriber is still a 200 refusal', a
   const response = await withFlow('awaiting_email', 404, () => postAuthorize({ step: 'email', email: EMAIL }));
   assert.equal(response.statusCode, 200);
   assert.match(response.body, /That email is not an active Weekly Thing subscription\./);
+});
+
+// 2026-11-28: one sentence wherever Turnstile refuses. This page keeps "Try
+// again" (a reload re-posts the spent token) and the jamie@ tail it had.
+test('email step: a Turnstile refusal under enforce says so and asks nothing of Buttondown', async () => {
+  const refused = await withFlow(
+    'awaiting_email',
+    503,
+    async (seen) => {
+      const response = await postAuthorize({ step: 'email', email: EMAIL });
+      assert.deepEqual(seen, []);
+      return response;
+    },
+    'enforce'
+  );
+  assert.equal(refused.statusCode, 200);
+  assert.match(refused.body, /<h1>Connect Test App<\/h1>/);
+  assert.ok(
+    refused.body.includes(
+      '<p class="error">We couldn’t confirm you’re not a bot. Try again, or email jamie@thingelstad.com.</p>'
+    )
+  );
+  // The page comes back with a fresh widget and the address kept.
+  assert.match(refused.body, /class="cf-turnstile"/);
+  assert.match(refused.body, /value="reader@example.com"/);
 });
 
 test('code step: a failed Buttondown lookup on redeem answers 502 with the same code-step page', async () => {
