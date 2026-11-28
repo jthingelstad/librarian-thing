@@ -133,9 +133,14 @@ already proved with an emailed code (status only, nothing mailed; again
 every nine days), and `subscribe` with `attribution: {ref: release-notes}`
 when the person asks to be added, so Buttondown tags them
 `source:release-notes` and the ledger and digest name the
-`release-notes form`. A server has no widget, so Turnstile treats the
-source as the `thingy` site (observe); its subscribes are listed in the
-digest as going ahead without a token. Tests:
+`release-notes form`. A server has no widget, so Turnstile gives the
+source a site of its own, `release-notes`, that observes whatever any
+setting says (2026-11-28; it was counted as `thingy` before, and was 16 of
+Thingy's 24 checks in two weeks); its subscribes are listed in the digest as
+going ahead without a token. Nothing authenticates that server: any caller
+can send `source: release-notes` (or `thingy`) and skip the weekly site's
+enforcement, as before the split. Closing that needs the server to prove
+who it is. Tests:
 `lambda/tests/release-notes-signup.test.mjs`.
 
 ### `check` signs in only for Thingy (2026-10-14)
@@ -163,9 +168,10 @@ runtime secret; it was made with the `cf` CLI on Otto.
 
 - **Mode is per site (2026-10-20).** A check belongs to one of three
   sites: `weekly` (the Weekly Thing website's forms: every `/auth` source
-  but `thingy`), `thingy` (the sign-in page, `source: thingy`, and Release Notes'
-  server, `source: release-notes`) and `mcp`
-  (the connector's email step). `turnstileMode(site)` reads
+  but `thingy` and `release-notes`), `thingy` (the sign-in page,
+  `source: thingy`) and `mcp` (the connector's email step). Release Notes'
+  server, `source: release-notes`, is a fourth, exempt site that always
+  observes (2026-11-28). `turnstileMode(site)` reads
   `TURNSTILE_MODE_<SITE>`, then `TURNSTILE_MODE`, then the site's default:
   `enforce` for `weekly` (Jamie, 2026-10-20: "On Weekly Thing website I
   think we should start enforcing turnstile"), `DEFAULT_TURNSTILE_MODE`
@@ -174,15 +180,29 @@ runtime secret; it was made with the `cf` CLI on Otto.
   observe checks, records and never refuses; enforce refuses a missing or
   failed token (403 `turnstile_failed`, a sentence pointing at Jamie's
   email); a Cloudflare outage, a rejected secret or no secret always goes
-  ahead. The weekly forms post without a token after three seconds, so
-  under enforce they wait longer and retry once when refused.
+  ahead; so does Cloudflare's `internal-error` (2026-11-28). The weekly
+  forms post without a token after three seconds, so under enforce they
+  wait longer and retry once when refused.
+- **Hostname and action (2026-11-28).** A pass counts only for a hostname
+  and action in `EXPECTED_WIDGETS` (weekly `subscribe` and `members`, www
+  `subscribe`, thingy `thingy-signin`, librarian `mcp-signin`: every page
+  that draws the widget, and every pair seen passing in 30 days of logs);
+  anything else is `fail` with `hostname-mismatch` or `action-mismatch`. A
+  page that adds a widget or renames its action goes in that table first,
+  or the weekly site refuses its readers.
 - **One token, one address, five minutes.** Tokens are single-use at
   Cloudflare and the forms check and then subscribe, so the verdict is kept
   in the table (`turnstile#<sha256 of token>`, bound to the email hash, three
   uses). A token presented for another address fails.
 - **Evidence.** The ledger row carries `turnstile`; `turnstile#stats` /
-  `<Central day>` counts `<surface>_<result>`; the digest prints yesterday's
-  tally and lists subscribes that went ahead without passing.
+  `<Central day>` counts `<site>_<surface>_<result>` (since 2026-11-28;
+  `<surface>_<result>` before, read as site `unknown`); the digest prints
+  yesterday's tally by site and lists subscribes that went ahead without
+  passing. Each `turnstile_checked` log line carries `site`, `source` (a
+  listed name, `none` or `unlisted`), `client` (`browser`, `headless`,
+  `script`, `bot`, `empty` or `other`, from the user agent) and `origin`
+  (`listed`, `other` or `none`), and never the address, token, IP or raw
+  user agent.
 - **Limits beside it.** Subscribe and resend are capped per address
   (`SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX`, 5/hour) on top of the per-IP `/auth`
   cap; the MCP email step is capped per IP (20/hour) on top of the

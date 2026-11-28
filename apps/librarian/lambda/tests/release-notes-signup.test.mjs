@@ -5,7 +5,8 @@ import { handler as authHandler } from '../dist/auth/handler.mjs';
 // Release Notes (notes.yourversionnumber.com, 2026-10-25) comes with the
 // Weekly Thing. Its server asks /auth the way Thingy's page does: `check`
 // for an address it has proved with an emailed code, and `subscribe` when
-// the person asks to be added. No widget, so Turnstile treats it as Thingy.
+// the person asks to be added. No widget, so Turnstile gives it a site of
+// its own that never refuses (2026-11-28; it was counted as Thingy before).
 
 async function withButtondown(subscriber, run) {
   const prior = {

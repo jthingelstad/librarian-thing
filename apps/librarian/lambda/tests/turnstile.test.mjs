@@ -8,15 +8,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  EXPECTED_WIDGETS,
   SITEVERIFY_URL,
   checkTurnstile,
   readTurnstileStats,
   statsDay,
   turnstileAllows,
+  turnstileClient,
   turnstileMode,
   turnstileModes,
   turnstileSiteForSource,
-  turnstileTokenFrom
+  turnstileTokenFrom,
+  turnstileWidgetMismatch
 } from '../dist/shared/turnstile.mjs';
 import { composeDigest, turnstileModeNote, turnstileSummary } from '../dist/shared/subscribe-digest.mjs';
 import { subscriberStatus } from '../dist/shared/buttondown.mjs';
@@ -107,7 +110,7 @@ test('observe mode is the default and lets a missing token through, counted', as
     assert.equal(verdict.result, 'missing');
     assert.equal(verdict.allowed, true);
     const stats = await readTurnstileStats(statsDay(), db);
-    assert.equal(stats.subscribe.missing, 1);
+    assert.equal(stats.unknown.subscribe.missing, 1, 'a check that names no site is counted as unknown');
   });
 });
 
@@ -144,7 +147,7 @@ test('the mode is per site: the weekly site enforces by default, the others obse
   // Thingy and Release Notes' server say so in `source`; every weekly form
   // source is the weekly site.
   assert.equal(turnstileSiteForSource('thingy'), 'thingy');
-  assert.equal(turnstileSiteForSource('release-notes'), 'thingy');
+  assert.equal(turnstileSiteForSource('release-notes'), 'release-notes');
   for (const source of ['site', 'hero', 'footer', 'issue', 'about', 'mid1', 'blog-home', 'blog-post']) {
     assert.equal(turnstileSiteForSource(source), 'weekly');
   }
@@ -269,7 +272,7 @@ test('one passed token serves the check and the subscribe for the same address, 
 
 test('a remembered token is used up after three requests and forgotten after five minutes', async () => {
   const { fetchImpl } = siteverifyAnswering(
-    { success: true },
+    { success: true, hostname: 'weekly.thingelstad.com', action: 'subscribe' },
     { success: false, 'error-codes': ['timeout-or-duplicate'] }
   );
   await withEnv(ENV, async () => {
@@ -355,7 +358,8 @@ test('firewall catches name their Turnstile result, and a bot run is one line', 
 });
 
 test('observe mode lists what went ahead without passing, and the day’s tally', () => {
-  const stats = { subscribe: { pass: 8, fail: 2, missing: 1 }, check: { pass: 12 }, mcp_signin: {} };
+  // A day counted before 2026-11-28 has no sites: it reads as it always did.
+  const stats = { unknown: { subscribe: { pass: 8, fail: 2, missing: 1 }, check: { pass: 12 }, mcp_signin: {} } };
   const mail = composeDigest(
     [row({ email: 'sneaky@example.com', turnstile: 'missing' }), row({ email: 'fine@example.com', turnstile: 'pass' })],
     [],
@@ -374,7 +378,7 @@ test('observe mode lists what went ahead without passing, and the day’s tally'
   );
   assert.equal(turnstileSummary({}, 'observe'), '');
   assert.match(
-    turnstileSummary({ subscribe: { pass: 1 } }, { weekly: 'enforce', thingy: 'observe', mcp: 'observe' }),
+    turnstileSummary({ unknown: { subscribe: { pass: 1 } } }, { weekly: 'enforce', thingy: 'observe', mcp: 'observe' }),
     /^Turnstile yesterday \(enforcing on the weekly site; observing Thingy sign-in and MCP sign-in \(nobody refused\)\): subscribe 1 passed\.$/
   );
 });
@@ -382,7 +386,7 @@ test('observe mode lists what went ahead without passing, and the day’s tally'
 test('a clean day stays silent even with a Turnstile tally', () => {
   assert.equal(
     composeDigest([row({ turnstile: 'pass' })], [], new Date('2026-10-14T12:00:00Z'), {
-      stats: { subscribe: { pass: 1 } }
+      stats: { weekly: { subscribe: { pass: 1 } } }
     }),
     null
   );
@@ -396,4 +400,231 @@ test('refused attempts are listed, capped, so a real person refused can be found
   assert.ok(mail);
   assert.match(mail.text, /REFUSED BY TURNSTILE[\s\S]*r0@example.com[\s\S]*- and 2 more/);
   assert.doesNotMatch(mail.text, /r11@example.com/);
+});
+
+// 2026-11-28: Release Notes' server is a site of its own that never refuses,
+// so its token-less checks stop counting as Thingy's.
+test('Release Notes’ server is its own site, never refused whatever the settings say', async () => {
+  const db = fakeDb();
+  await withEnv(
+    { ...ENV, TURNSTILE_MODE: 'enforce', TURNSTILE_MODE_THINGY: 'enforce', TURNSTILE_MODE_WEEKLY: undefined },
+    async () => {
+      assert.equal(turnstileMode('release-notes'), 'observe');
+      const notes = await checkTurnstile(
+        { token: '', event, emailHash: 'h1', surface: 'check', site: 'release-notes', source: 'release-notes' },
+        { db }
+      );
+      assert.equal(notes.site, 'release-notes');
+      assert.equal(notes.result, 'missing', 'still recorded as what it is: no token');
+      assert.equal(notes.allowed, true);
+      // Thingy enforcing refuses Thingy's own missing token, not Release Notes'.
+      const thingy = await checkTurnstile(
+        { token: '', event, emailHash: 'h1', surface: 'check', site: 'thingy' },
+        { db }
+      );
+      assert.equal(thingy.allowed, false);
+      // The mode note still lists only the three sites with a setting.
+      assert.deepEqual(Object.keys(turnstileModes()), ['weekly', 'thingy', 'mcp']);
+    }
+  );
+  const stats = await withEnv(ENV, () => readTurnstileStats(statsDay(), db));
+  assert.deepEqual(stats['release-notes'], { check: { missing: 1 } });
+  assert.deepEqual(stats.thingy, { check: { missing: 1 } });
+});
+
+test('the tally is keyed by site, and a day from before the split still reads', async () => {
+  const db = fakeDb();
+  db.items.set(`turnstile#stats|2026-11-27`, {
+    pk: { S: 'turnstile#stats' },
+    sk: { S: '2026-11-27' },
+    check_missing: { N: '16' },
+    subscribe_pass: { N: '3' },
+    weekly_subscribe_pass: { N: '2' },
+    'release-notes_check_missing': { N: '4' },
+    mcp_mcp_signin_pass: { N: '1' },
+    ttl: { N: '1' }
+  });
+  const stats = await withEnv(ENV, () => readTurnstileStats('2026-11-27', db));
+  assert.deepEqual(stats, {
+    unknown: { check: { missing: 16 }, subscribe: { pass: 3 } },
+    weekly: { subscribe: { pass: 2 } },
+    'release-notes': { check: { missing: 4 } },
+    mcp: { mcp_signin: { pass: 1 } }
+  });
+  assert.equal(
+    turnstileSummary(
+      {
+        weekly: { subscribe: { pass: 8, fail: 1 } },
+        thingy: { check: { missing: 2 } },
+        'release-notes': { check: { missing: 16 } }
+      },
+      { weekly: 'enforce', thingy: 'observe', mcp: 'observe' }
+    ),
+    'Turnstile yesterday (enforcing on the weekly site; observing Thingy sign-in and MCP sign-in (nobody refused)): ' +
+      'the weekly site: subscribe 8 passed, 1 failed | Thingy sign-in: address check / sign-in 2 no token | ' +
+      'Release Notes’ server (no widget, never refused): address check / sign-in 16 no token.'
+  );
+});
+
+// Cloudflare's docs: check the hostname and action of a passing token. The
+// table is every page that draws the widget, and every pair seen passing in
+// 30 days of logs (2026-10-29 to 2026-11-28).
+test('every page that draws the widget passes with its own action', async () => {
+  assert.deepEqual(EXPECTED_WIDGETS, {
+    'weekly.thingelstad.com': ['subscribe', 'members'],
+    'www.thingelstad.com': ['subscribe'],
+    'thingy.thingelstad.com': ['thingy-signin'],
+    'librarian.thingelstad.com': ['mcp-signin']
+  });
+  const seen = [
+    ['weekly.thingelstad.com', 'subscribe', 'weekly'],
+    ['weekly.thingelstad.com', 'members', 'weekly'],
+    ['www.thingelstad.com', 'subscribe', 'weekly'],
+    ['thingy.thingelstad.com', 'thingy-signin', 'thingy'],
+    ['librarian.thingelstad.com', 'mcp-signin', 'mcp']
+  ];
+  await withEnv({ ...ENV, TURNSTILE_MODE: 'enforce' }, async () => {
+    for (const [hostname, action, site] of seen) {
+      const { fetchImpl } = siteverifyAnswering({ success: true, hostname, action });
+      const verdict = await checkTurnstile(
+        { token: `t-${hostname}-${action}`, event, emailHash: 'h', surface: 'subscribe', site },
+        { db: fakeDb(), fetchImpl }
+      );
+      assert.equal(verdict.result, 'pass', `${hostname} ${action}`);
+      assert.equal(verdict.allowed, true);
+    }
+  });
+});
+
+test('a pass made on another host or for another action is a fail that says which', async () => {
+  assert.equal(turnstileWidgetMismatch('weekly.thingelstad.com', 'subscribe'), '');
+  assert.equal(turnstileWidgetMismatch('WEEKLY.thingelstad.com', 'members'), '');
+  assert.equal(turnstileWidgetMismatch('evil.example', 'subscribe'), 'hostname-mismatch');
+  assert.equal(turnstileWidgetMismatch(undefined, 'subscribe'), 'hostname-mismatch');
+  assert.equal(turnstileWidgetMismatch('constructor', 'subscribe'), 'hostname-mismatch');
+  assert.equal(turnstileWidgetMismatch('www.thingelstad.com', 'members'), 'action-mismatch');
+  assert.equal(turnstileWidgetMismatch('thingy.thingelstad.com', ''), 'action-mismatch');
+  assert.equal(turnstileWidgetMismatch('thingy.thingelstad.com', undefined), 'action-mismatch');
+
+  await withEnv({ ...ENV, TURNSTILE_MODE_WEEKLY: undefined, TURNSTILE_MODE: undefined }, async () => {
+    const db = fakeDb();
+    const { calls, fetchImpl } = siteverifyAnswering({ success: true, hostname: 'evil.example', action: 'subscribe' });
+    const first = await checkTurnstile(
+      { token: 'elsewhere', event, emailHash: 'h', surface: 'check', site: 'weekly' },
+      { db, fetchImpl }
+    );
+    assert.equal(first.result, 'fail');
+    assert.deepEqual(first.codes, ['hostname-mismatch']);
+    assert.equal(first.allowed, false, 'the weekly site enforces');
+    // The kept verdict is the checked one: the follow-up subscribe fails too.
+    const again = await checkTurnstile(
+      { token: 'elsewhere', event, emailHash: 'h', surface: 'subscribe', site: 'weekly' },
+      { db, fetchImpl }
+    );
+    assert.equal(again.reused, true);
+    assert.equal(again.result, 'fail');
+    assert.deepEqual(again.codes, ['hostname-mismatch']);
+    assert.equal(calls.length, 1);
+
+    const wrongAction = siteverifyAnswering({ success: true, hostname: 'weekly.thingelstad.com', action: 'login' });
+    const b = await checkTurnstile(
+      { token: 'other-action', event, emailHash: 'h', surface: 'subscribe', site: 'thingy' },
+      { db: fakeDb(), fetchImpl: wrongAction.fetchImpl }
+    );
+    assert.equal(b.result, 'fail');
+    assert.deepEqual(b.codes, ['action-mismatch']);
+    assert.equal(b.allowed, true, 'Thingy sign-in observes');
+  });
+});
+
+test('Cloudflare’s internal-error is its outage, not the visitor’s: it goes ahead under enforce', async () => {
+  await withEnv({ ...ENV, TURNSTILE_MODE: 'enforce' }, async () => {
+    const http500 = async () => new Response('oops', { status: 500 });
+    for (const fetchImpl of [
+      siteverifyAnswering({ success: false, 'error-codes': ['internal-error'] }).fetchImpl,
+      siteverifyAnswering({ success: false, 'error-codes': ['missing-input-secret'] }).fetchImpl,
+      http500
+    ]) {
+      const db = fakeDb();
+      const verdict = await checkTurnstile(
+        { token: 't', event, emailHash: 'h', surface: 'subscribe', site: 'weekly' },
+        { db, fetchImpl }
+      );
+      assert.equal(verdict.result, 'error');
+      assert.equal(verdict.allowed, true);
+      assert.equal(db.items.size, 1, 'an error is never kept as a verdict (only the tally is written)');
+    }
+  });
+});
+
+test('a check’s log line says who asked, coarsely, and never the address, IP, token or user agent', async () => {
+  const lines = [];
+  const prior = console.log;
+  console.log = (line) => lines.push(String(line));
+  const ua =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+  try {
+    await withEnv({ ...ENV, TURNSTILE_MODE: 'observe', ALLOWED_ORIGIN: 'https://weekly.thingelstad.com' }, async () => {
+      const { fetchImpl } = siteverifyAnswering({ success: false, 'error-codes': ['invalid-input-response'] });
+      await checkTurnstile(
+        {
+          token: 'secret-token-value',
+          event: {
+            native: true,
+            headers: {
+              'cloudfront-viewer-address': '203.0.113.9:443',
+              'user-agent': ua,
+              origin: 'https://weekly.thingelstad.com'
+            }
+          },
+          emailHash: 'h',
+          surface: 'subscribe',
+          site: 'weekly',
+          source: 'hero'
+        },
+        { db: fakeDb(), fetchImpl }
+      );
+    });
+  } finally {
+    console.log = prior;
+  }
+  const line = lines.find((l) => l.includes('turnstile_checked'));
+  assert.ok(line);
+  const record = JSON.parse(line);
+  assert.equal(record.source, 'hero');
+  assert.equal(record.client, 'browser');
+  assert.equal(record.origin, 'listed');
+  assert.equal(record.result, 'fail');
+  for (const leak of ['203.0.113.9', 'secret-token-value', 'Macintosh', 'Safari']) {
+    assert.equal(line.includes(leak), false, leak);
+  }
+});
+
+test('the client words', () => {
+  const words = (headers) => turnstileClient({ headers });
+  assert.deepEqual(words({}), { client: 'empty', origin: 'none' });
+  assert.deepEqual(words({ 'user-agent': 'node' }), { client: 'script', origin: 'none' });
+  assert.deepEqual(words({ 'user-agent': 'curl/8.7.1' }), { client: 'script', origin: 'none' });
+  assert.deepEqual(words({ 'user-agent': 'python-requests/2.32.3' }), { client: 'script', origin: 'none' });
+  assert.equal(
+    words({
+      'user-agent':
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36'
+    }).client,
+    'headless'
+  );
+  assert.equal(
+    words({ 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' }).client,
+    'bot'
+  );
+  assert.equal(
+    words({
+      'user-agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+    }).client,
+    'browser'
+  );
+  assert.equal(words({ 'user-agent': 'SomethingElse/1.0' }).client, 'other');
+  assert.equal(words({ origin: 'https://librarian.thingelstad.com' }).origin, 'listed', 'the MCP page posts to itself');
+  assert.equal(words({ origin: 'https://evil.example' }).origin, 'other');
 });

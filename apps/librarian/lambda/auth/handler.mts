@@ -89,7 +89,8 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // blog's Weekly Thing card (www.thingelstad.com, beside the home greeting
 // and under a post; 2026-10-21), and Release Notes (2026-10-25), whose
 // server asks the way Thingy's page does. Every source but `thingy` and
-// `release-notes` is the weekly site for Turnstile.
+// `release-notes` is the weekly site for Turnstile; `release-notes` is a
+// site of its own that never refuses (shared/turnstile.mts).
 const ALLOWED_SOURCES = new Set([
   'thingy',
   'release-notes',
@@ -108,6 +109,19 @@ type JsonRecord = Record<string, unknown>;
 
 function errorName(error: unknown) {
   return error instanceof Error ? error.constructor.name : 'Error';
+}
+
+/**
+ * The `source` as Turnstile's log line gives it: a listed name as sent,
+ * `none` when there was none, `unlisted` for anything else (a caller's free
+ * text never reaches the log).
+ */
+function sourceForLog(value: unknown) {
+  const raw = String(value || '')
+    .trim()
+    .toLowerCase();
+  if (!raw) return 'none';
+  return ALLOWED_SOURCES.has(raw) ? raw : 'unlisted';
 }
 
 function normalizeSource(value: unknown) {
@@ -867,7 +881,8 @@ async function authHandler(event: LibrarianHttpEvent) {
     event,
     emailHash: hashedEmail || '',
     surface: TURNSTILE_SURFACE[action] || 'check',
-    site: turnstileSiteForSource(source)
+    site: turnstileSiteForSource(source),
+    source: sourceForLog(body.source)
   });
 
   if (action === 'subscribe') {
