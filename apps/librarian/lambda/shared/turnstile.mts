@@ -27,6 +27,19 @@
  * weekly.thingelstad.com (any `/auth` source but `thingy`), the Thingy
  * sign-in page, and the MCP connector's email step.
  *
+ * Release Notes' server (`source: release-notes`, 2026-10-25) is its own
+ * site, `release-notes`, and it is permanently observe: a server has no
+ * widget, so it never carries a token and must never be refused for that
+ * (2026-11-28). It used to be counted as Thingy, which filled Thingy's
+ * numbers with "missing" and would have refused it the day Thingy enforced.
+ * Nothing proves a caller is that server: anyone can say the word. Today it
+ * buys nothing a caller did not already get by saying `thingy`, which
+ * observes too; see `turnstileSiteForSource`.
+ *
+ * A pass counts only when Cloudflare saw the widget on one of our pages with
+ * the action that page draws (`EXPECTED_WIDGETS`), as Cloudflare's docs ask.
+ * Anything else is a `fail` coded `hostname-mismatch` or `action-mismatch`.
+ *
  * One token serves one address for five minutes. The subscribe form checks
  * and then subscribes, and the sign-in page offers subscribe/resend after a
  * check; a Turnstile token is single-use at Cloudflare, so the verdict is
@@ -37,9 +50,10 @@
 import { GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import type { AttributeValue } from '@aws-sdk/client-dynamodb';
 import { dynamodb } from './aws-clients.mjs';
-import { clientSourceIp } from './http.mjs';
+import { allowedOrigins, clientSourceIp, normalizeHeaders } from './http.mjs';
 import type { LibrarianHttpEvent } from './http.mjs';
 import { logEvent } from './logging.mjs';
+import { oauthIssuer } from './oauth-store.mjs';
 import { stableHash } from './session.mjs';
 
 /** Public: it is in every page that renders the widget. */
@@ -53,7 +67,40 @@ export const DEFAULT_SITE_MODES: Readonly<Record<TurnstileSite, TurnstileMode | 
   thingy: undefined,
   mcp: undefined
 };
+/** The sites whose mode can be set: the three a person reaches through a widget. */
 export const TURNSTILE_SITES: readonly TurnstileSite[] = ['weekly', 'thingy', 'mcp'];
+/**
+ * Sites that never refuse, whatever any setting says: callers with no widget.
+ * They are checked, logged and counted under their own name all the same.
+ */
+export const TURNSTILE_EXEMPT_SITES: readonly TurnstileCheckSite[] = ['release-notes'];
+/** Every site a check is logged and counted under. */
+export const TURNSTILE_CHECK_SITES: readonly TurnstileCheckSite[] = [...TURNSTILE_SITES, ...TURNSTILE_EXEMPT_SITES];
+
+/**
+ * Where a passing token may have been made: each page that draws this widget
+ * and the action it gives it. Built from every page's code and from 30 days
+ * of passes in the logs (2026-10-29 to 2026-11-28, the log group's whole
+ * retention), which saw exactly these five pairs:
+ * - weekly.thingelstad.com `subscribe`: the subscribe form
+ *   (weekly.thingelstad.com apps/site/_includes/partials/subscribe-form.njk)
+ * - weekly.thingelstad.com `members`: the Supporting Member upgrade form
+ *   (partials/upgrade-form.njk)
+ * - www.thingelstad.com `subscribe`: the blog's Weekly Thing card
+ *   (thing-hugo static/assets/js/subscribe.js)
+ * - thingy.thingelstad.com `thingy-signin`: Thingy's sign-in page
+ *   (thingy.thingelstad.com web/src/react/SignInApp.tsx)
+ * - librarian.thingelstad.com `mcp-signin`: the MCP connector's email step
+ *   (auth/oauth-routes.mts)
+ * A page that adds a widget or renames its action must be added here first,
+ * or the weekly site refuses its readers.
+ */
+export const EXPECTED_WIDGETS: Readonly<Record<string, readonly string[]>> = {
+  'weekly.thingelstad.com': ['subscribe', 'members'],
+  'www.thingelstad.com': ['subscribe'],
+  'thingy.thingelstad.com': ['thingy-signin'],
+  'librarian.thingelstad.com': ['mcp-signin']
+};
 
 const TOKEN_VALID_SECONDS = 300;
 const MAX_TOKEN_USES = 3;
@@ -68,6 +115,8 @@ export type TurnstileMode = 'off' | 'observe' | 'enforce';
  * step. A `/auth` call is `thingy` only when its `source` says so.
  */
 export type TurnstileSite = 'weekly' | 'thingy' | 'mcp';
+/** A site with a mode of its own, or one that is exempt (`TURNSTILE_EXEMPT_SITES`). */
+export type TurnstileCheckSite = TurnstileSite | 'release-notes';
 /** check: the address check that signs a reader in (or tells the form to subscribe). */
 export type TurnstileSurface = 'subscribe' | 'resend' | 'check' | 'mcp_signin';
 /**
@@ -79,7 +128,8 @@ export type TurnstileResult = 'pass' | 'fail' | 'missing' | 'error' | 'unconfigu
 export interface TurnstileVerdict {
   result: TurnstileResult;
   mode: TurnstileMode;
-  site: TurnstileSite;
+  /** Absent only when the caller named no site (tests); every route names one. */
+  site?: TurnstileCheckSite;
   /** True when this request may go ahead. Always true outside enforce mode. */
   allowed: boolean;
   codes: string[];
@@ -106,9 +156,11 @@ function parseMode(raw: unknown): TurnstileMode | undefined {
  * `TURNSTILE_MODE`, else the site's default. Without a site, the global
  * setting alone.
  */
-export function turnstileMode(site?: TurnstileSite): TurnstileMode {
+export function turnstileMode(site?: TurnstileCheckSite): TurnstileMode {
   const global = parseMode(process.env.TURNSTILE_MODE);
   if (!site) return global || DEFAULT_TURNSTILE_MODE;
+  // An exempt site observes, whatever the settings say.
+  if (site === 'release-notes') return 'observe';
   return (
     parseMode(process.env[`TURNSTILE_MODE_${site.toUpperCase()}`]) ||
     global ||
@@ -123,14 +175,65 @@ export function turnstileModes(): Record<TurnstileSite, TurnstileMode> {
 }
 
 /**
- * The site behind a `/auth` call: Thingy says so in `source`; the rest is the
- * weekly website. Release Notes (notes.yourversionnumber.com, 2026-10-25)
- * asks from its server for an address it has already proved with an emailed
- * code, so there is no widget and no token: it is checked as Thingy is
- * (Jamie: "Can't you do this the same way Thingy does?").
+ * The site behind a `/auth` call: Thingy and Release Notes say so in
+ * `source`; the rest is the weekly website. Release Notes
+ * (notes.yourversionnumber.com, 2026-10-25) asks from its server for an
+ * address it has already proved with an emailed code, so there is no widget
+ * and no token (Jamie: "Can't you do this the same way Thingy does?"). It was
+ * counted as Thingy until 2026-11-28 and is its own exempt site now.
+ *
+ * `source` is whatever the caller sent, so a script can claim either name
+ * and skip the weekly site's enforcement, as it could before this split.
+ * Closing that needs Release Notes' server to prove who it is.
  */
-export function turnstileSiteForSource(source: string): TurnstileSite {
-  return source === 'thingy' || source === 'release-notes' ? 'thingy' : 'weekly';
+export function turnstileSiteForSource(source: string): TurnstileCheckSite {
+  if (source === 'thingy') return 'thingy';
+  if (source === 'release-notes') return 'release-notes';
+  return 'weekly';
+}
+
+/**
+ * A coarse word for the caller, from headers a request sends anyway, so a
+ * refused check can be told apart without keeping anything that identifies
+ * anyone: never the raw user agent, the address or the IP.
+ * - `client`: `browser` (a desktop or phone browser's user agent),
+ *   `headless` (a browser driven by a script), `script` (an HTTP library or
+ *   a command-line tool, our own servers included), `bot` (a crawler that
+ *   says so), `empty` (no user agent) or `other`.
+ * - `origin`: `listed` (one of the stack's `AllowedOrigin` pages or the
+ *   Librarian itself), `other` (a page we do not know) or `none` (no Origin
+ *   header, which a browser always sends on these posts).
+ */
+export function turnstileClient(event: LibrarianHttpEvent | null | undefined) {
+  const headers = normalizeHeaders(event?.headers || {});
+  const ua = String(headers['user-agent'] || '').trim();
+  let client: 'browser' | 'headless' | 'script' | 'bot' | 'empty' | 'other';
+  if (!ua) client = 'empty';
+  else if (/headless|phantomjs|puppeteer|playwright|selenium|webdriver|lighthouse/i.test(ua)) client = 'headless';
+  else if (/bot\b|crawl|spider|slurp|preview/i.test(ua)) client = 'bot';
+  else if (
+    /^(curl|wget|python|aiohttp|httpx|go-http-client|node|undici|axios|got|okhttp|java|apache-httpclient|libwww|lwp|ruby|php|guzzle|postman|insomnia|deno|bun|rust|reqwest|dart|powershell)\b/i.test(
+      ua
+    )
+  )
+    client = 'script';
+  else if (/^Mozilla\/5\.0 /.test(ua) && /(AppleWebKit|Gecko|Firefox|Chrome|Safari)\//.test(ua)) client = 'browser';
+  else client = 'other';
+  const raw = String(headers.origin || '').trim();
+  const listed = [...allowedOrigins(), oauthIssuer()];
+  const origin: 'listed' | 'other' | 'none' = !raw ? 'none' : listed.includes(raw) ? 'listed' : 'other';
+  return { client, origin };
+}
+
+/** Whether a passing token was made by one of our pages, and if not, why. */
+export function turnstileWidgetMismatch(
+  hostname: unknown,
+  action: unknown
+): '' | 'hostname-mismatch' | 'action-mismatch' {
+  const host = String(hostname ?? '').toLowerCase();
+  const actions = Object.hasOwn(EXPECTED_WIDGETS, host) ? EXPECTED_WIDGETS[host] : undefined;
+  if (!actions) return 'hostname-mismatch';
+  return actions.includes(String(action ?? '')) ? '' : 'action-mismatch';
 }
 
 export function turnstileSiteKey() {
@@ -236,8 +339,24 @@ async function bumpUses(db: Db, token: string) {
   }
 }
 
+/**
+ * The tally's field for one check: `<site>_<surface>_<result>`, for example
+ * `weekly_subscribe_pass` or `release-notes_check_missing` (since 2026-11-28;
+ * before that `<surface>_<result>` for every site together, which the reader
+ * still accepts). A check with no site is counted as `unknown`.
+ */
+export function statsField(site: TurnstileCheckSite | undefined, surface: TurnstileSurface, result: TurnstileResult) {
+  return `${site || 'unknown'}_${surface}_${result}`;
+}
+
 /** Count the check toward today's tally for the digest. Never throws. */
-async function bumpStats(db: Db, surface: TurnstileSurface, result: TurnstileResult, nowMs: number) {
+async function bumpStats(
+  db: Db,
+  site: TurnstileCheckSite | undefined,
+  surface: TurnstileSurface,
+  result: TurnstileResult,
+  nowMs: number
+) {
   const table = tableName();
   if (!table) return;
   try {
@@ -246,7 +365,7 @@ async function bumpStats(db: Db, surface: TurnstileSurface, result: TurnstileRes
         TableName: table,
         Key: { pk: S(STATS_PK), sk: S(statsDay(nowMs)) },
         UpdateExpression: 'ADD #k :one SET #ttl = :ttl',
-        ExpressionAttributeNames: { '#k': `${surface}_${result}`, '#ttl': 'ttl' },
+        ExpressionAttributeNames: { '#k': statsField(site, surface, result), '#ttl': 'ttl' },
         ExpressionAttributeValues: {
           ':one': N(1),
           ':ttl': N(Math.floor(nowMs / 1000) + STATS_TTL_DAYS * 86_400)
@@ -258,17 +377,30 @@ async function bumpStats(db: Db, surface: TurnstileSurface, result: TurnstileRes
   }
 }
 
-/** One day's tally: `{ subscribe: { pass: 3, fail: 1 }, ... }`. */
+/** Counts by surface, then result: `{ subscribe: { pass: 3, fail: 1 }, ... }`. */
+export type TurnstileSurfaceStats = Partial<Record<TurnstileSurface, Partial<Record<TurnstileResult, number>>>>;
+/**
+ * A day's counts by site. `unknown` holds a check that named no site, and the
+ * days before 2026-11-28, whose fields named none.
+ */
+export type TurnstileStats = Partial<Record<TurnstileCheckSite | 'unknown', TurnstileSurfaceStats>>;
+
+const STATS_FIELD = /^(?:(weekly|thingy|mcp|release-notes|unknown)_)?(subscribe|resend|check|mcp_signin)_([a-z]+)$/;
+
+/** One day's tally: `{ weekly: { subscribe: { pass: 3, fail: 1 } }, ... }`. */
 export async function readTurnstileStats(day: string, db: Db = dynamodb) {
   const table = tableName();
-  const out: Partial<Record<TurnstileSurface, Partial<Record<TurnstileResult, number>>>> = {};
+  const out: TurnstileStats = {};
   if (!table) return out;
   const response = await db.send(new GetItemCommand({ TableName: table, Key: { pk: S(STATS_PK), sk: S(day) } }));
   for (const [name, value] of Object.entries(response.Item || {})) {
-    const match = /^(subscribe|resend|check|mcp_signin)_([a-z]+)$/.exec(name);
+    const match = STATS_FIELD.exec(name);
     if (!match || !value.N) continue;
-    const surface = match[1] as TurnstileSurface;
-    (out[surface] ||= {})[match[2] as TurnstileResult] = Number(value.N);
+    const site = (match[1] || 'unknown') as TurnstileCheckSite | 'unknown';
+    const surface = match[2] as TurnstileSurface;
+    const result = match[3] as TurnstileResult;
+    const counts = ((out[site] ||= {})[surface] ||= {});
+    counts[result] = (counts[result] || 0) + Number(value.N);
   }
   return out;
 }
@@ -296,9 +428,20 @@ async function siteverify(
       hostname?: string;
     };
     const codes = Array.isArray(data['error-codes']) ? data['error-codes'].map(String).slice(0, 5) : [];
-    // A bad secret is our fault, not the visitor's.
-    if (!data.success && codes.some((code) => code.includes('secret'))) return { result: 'error', codes };
-    return { result: data.success ? 'pass' : 'fail', codes, action: data.action, hostname: data.hostname };
+    // A bad secret is our fault, not the visitor's, and `internal-error` is
+    // Cloudflare's own failure (its docs: the request can be retried). Both
+    // go ahead in every mode (Jamie: "I'll accept risk when Cloudflare is down").
+    if (!data.success && codes.some((code) => code.includes('secret') || code === 'internal-error')) {
+      return { result: 'error', codes };
+    }
+    const action = typeof data.action === 'string' ? data.action.slice(0, 64) : undefined;
+    const hostname = typeof data.hostname === 'string' ? data.hostname.slice(0, 253) : undefined;
+    if (!data.success) return { result: 'fail', codes, action, hostname };
+    // Cloudflare's docs: check that the token was made where and for what we
+    // expect, or a token solved on someone else's page would pass here.
+    const mismatch = turnstileWidgetMismatch(hostname, action);
+    if (mismatch) return { result: 'fail', codes: [mismatch], action, hostname };
+    return { result: 'pass', codes, action, hostname };
   } catch (error) {
     return { result: 'error', codes: [(error as Error)?.name || 'Error'] };
   }
@@ -314,7 +457,9 @@ export async function checkTurnstile(
     event: LibrarianHttpEvent;
     emailHash: string;
     surface: TurnstileSurface;
-    site: TurnstileSite;
+    site?: TurnstileCheckSite;
+    /** What the caller said it was, for the log: a listed `source`, `none` or `unlisted` (never free text). */
+    source?: string;
   },
   deps: Deps = {}
 ): Promise<TurnstileVerdict> {
@@ -324,11 +469,20 @@ export async function checkTurnstile(
   const site = input.site;
   const mode = turnstileMode(site);
   const done = async (result: TurnstileResult, codes: string[] = [], reused = false, extra = {}) => {
-    const verdict = { result, mode, site, allowed: turnstileAllows(mode, result), codes, reused };
-    if (mode !== 'off') await bumpStats(db, input.surface, result, nowMs);
+    const verdict = {
+      result,
+      mode,
+      site,
+      allowed: turnstileAllows(mode, result),
+      codes,
+      reused
+    };
+    if (mode !== 'off') await bumpStats(db, site, input.surface, result, nowMs);
     logEvent(result === 'error' || result === 'unconfigured' ? 'warning' : 'info', 'turnstile_checked', {
       surface: input.surface,
       site,
+      source: input.source || '',
+      ...turnstileClient(input.event),
       result,
       mode,
       allowed: verdict.allowed,

@@ -480,7 +480,8 @@ async function handleEmailStep(
     event,
     emailHash: emailHash(email),
     surface: 'mcp_signin',
-    site: 'mcp'
+    site: 'mcp',
+    source: 'mcp-authorize'
   });
   if (!turnstile.allowed) {
     return emailStepPage(

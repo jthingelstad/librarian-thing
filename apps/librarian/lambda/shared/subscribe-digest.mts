@@ -25,10 +25,18 @@ import { listBlockedSince } from './buttondown.mjs';
 import { sendJmapEmail } from './jmap-mail.mjs';
 import { logEvent } from './logging.mjs';
 import { NEEDS_JAMIE, TRANSIENT, listAttemptsSince, type LedgerRow } from './subscribe-ledger.mjs';
-import { TURNSTILE_SITES, readTurnstileStats, statsDay, turnstileModes } from './turnstile.mjs';
-import type { TurnstileMode, TurnstileResult, TurnstileSite, TurnstileSurface } from './turnstile.mjs';
+import { TURNSTILE_CHECK_SITES, TURNSTILE_SITES, readTurnstileStats, statsDay, turnstileModes } from './turnstile.mjs';
+import type {
+  TurnstileCheckSite,
+  TurnstileMode,
+  TurnstileResult,
+  TurnstileSite,
+  TurnstileStats,
+  TurnstileSurface,
+  TurnstileSurfaceStats
+} from './turnstile.mjs';
 
-export type TurnstileStats = Partial<Record<TurnstileSurface, Partial<Record<TurnstileResult, number>>>>;
+export type { TurnstileStats };
 /** Bot runs that vary one address collapse to one line from this many. */
 const GROUP_MIN = 3;
 const REFUSED_SHOWN = 10;
@@ -87,10 +95,11 @@ function when(iso: string) {
 }
 
 /** One line per surface that saw traffic: `subscribe 8 passed, 2 failed`. */
-const SITE_WORDS: Record<TurnstileSite, string> = {
+const SITE_WORDS: Record<TurnstileCheckSite, string> = {
   weekly: 'the weekly site',
   thingy: 'Thingy sign-in',
-  mcp: 'MCP sign-in'
+  mcp: 'MCP sign-in',
+  'release-notes': 'Release Notes’ server (no widget, never refused)'
 };
 
 /** "enforcing on the weekly site; observing Thingy sign-in and MCP sign-in (nobody refused)". */
@@ -111,8 +120,9 @@ export function turnstileModeNote(modes: TurnstileModes) {
 
 export type TurnstileModes = Partial<Record<TurnstileSite, TurnstileMode>>;
 
-export function turnstileSummary(stats: TurnstileStats, modes: TurnstileModes | TurnstileMode) {
-  const parts = (Object.keys(SURFACE_WORDS) as TurnstileSurface[])
+/** `subscribe 8 passed, 2 failed; address check / sign-in 12 passed`, or '' for no traffic. */
+function surfaceTally(stats: TurnstileSurfaceStats = {}) {
+  return (Object.keys(SURFACE_WORDS) as TurnstileSurface[])
     .filter((surface) => stats[surface] && Object.values(stats[surface]!).some(Boolean))
     .map((surface) => {
       const counts = stats[surface]!;
@@ -121,10 +131,26 @@ export function turnstileSummary(stats: TurnstileStats, modes: TurnstileModes | 
         .map((result) => `${counts[result as TurnstileResult]} ${RESULT_WORDS[result]}`)
         .join(', ');
       return `${SURFACE_WORDS[surface]} ${tally}`;
-    });
+    })
+    .join('; ');
+}
+
+/**
+ * The day's tally, one group per site (since 2026-11-28), so Release Notes'
+ * server is no longer counted with the people and bots on Thingy sign-in. A
+ * day counted before then has no sites and reads as one group.
+ */
+export function turnstileSummary(stats: TurnstileStats, modes: TurnstileModes | TurnstileMode) {
+  const parts: string[] = [];
+  for (const site of TURNSTILE_CHECK_SITES) {
+    const tally = surfaceTally(stats[site]);
+    if (tally) parts.push(`${SITE_WORDS[site]}: ${tally}`);
+  }
+  const unknown = surfaceTally(stats.unknown);
+  if (unknown) parts.push(parts.length ? `no site recorded: ${unknown}` : unknown);
   if (!parts.length) return '';
   const perSite: TurnstileModes = typeof modes === 'string' ? { weekly: modes, thingy: modes, mcp: modes } : modes;
-  return `Turnstile yesterday (${turnstileModeNote(perSite)}): ${parts.join('; ')}.`;
+  return `Turnstile yesterday (${turnstileModeNote(perSite)}): ${parts.join(' | ')}.`;
 }
 
 /** The email as text and HTML, or null when there is nothing to say. */
