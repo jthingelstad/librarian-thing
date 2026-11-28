@@ -487,7 +487,10 @@ async function handleEmailStep(
     return emailStepPage(
       pending.id,
       client.clientName,
-      'We couldn’t confirm this request came from a person. Try again, or email jamie@thingelstad.com.',
+      // The same sentence as /auth's refusal (2026-11-28), but "Try again":
+      // this page is a POST answer, so a reload re-sends the spent token (or,
+      // as a GET, loses the pending request); the page below has a new widget.
+      'We couldn’t confirm you’re not a bot. Try again, or email jamie@thingelstad.com.',
       email
     );
   }
