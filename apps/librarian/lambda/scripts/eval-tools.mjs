@@ -754,12 +754,33 @@ if (corpora.link?.chunks?.length) {
 }
 // QA2 I2-1: WT212's Journal links back to a 2021 post; that is a reference,
 // not a copy, so the post surfacing never drops the passage, and the
-// passage never names the post as its original.
+// passage never names the post as its original. The post it does copy is
+// blog-1507315, and that one showing folds it (QA3 Q7). Until 2026-11-28 the
+// entry's last paragraph was a passage of its own with no post tied to it,
+// so wt-212 always showed; the archive's photos moved that day, their longer
+// addresses moved the break, and the entry is one passage, tied to its post.
 {
   const query = 'NFTs are a truly new thing that cannot be copied';
   const all = await run('search_archive', { query, limit: 12 });
   const ids = (all?.results || []).map((group) => group.id);
-  check('KA search_archive keeps wt-212 under scope all', ids.includes('wt-212'), ids.join(', '));
+  const passages = (corpora.weekly_thing?.chunks || []).filter(
+    (chunk) => chunk.issue_number === 212 && /truly new thing/.test(chunk.text || '')
+  );
+  const originals = [
+    ...new Set(
+      passages.flatMap((chunk) => (chunk.journal_posts || []).map((post) => `blog-${post.copy_of_microblog_id}`))
+    )
+  ];
+  check(
+    'KA the wt-212 passage is tied to no post it only links to',
+    passages.length > 0 && !originals.includes('blog-1464172'),
+    `${passages.length} passages; ${originals.join(', ')}`
+  );
+  check(
+    'KA search_archive keeps wt-212 under scope all, or shows every post it copies',
+    ids.includes('wt-212') || (originals.length > 0 && originals.every((id) => ids.includes(id))),
+    `copies ${originals.join(', ') || 'no post'}; shown ${ids.join(', ')}`
+  );
   const wt = await run('search_archive', { query, limit: 12, source_kind: 'weekly_thing' });
   const named = (wt?.results || [])
     .filter((group) => group.id === 'wt-212')
@@ -904,9 +925,13 @@ if (corpora.link?.chunks?.length) {
   );
   const stream = (chunksOf.get('146') || []).filter((chunk) => retrieval.matchesFilters(chunk, { section: 'Stream' }));
   const chars = stream.reduce((sum, chunk) => sum + String(chunk.text || '').length, 0);
+  // The count holds the passages' photo addresses and the words two
+  // neighbours share. 9099 is the corpus built before the archive's photos
+  // moved to longer addresses (2026-11-28), 9453 the corpus built since; the
+  // eval reads the live corpus first and the candidate after, so it meets both.
   check(
     'KA section Stream keeps all of wt-146 under it',
-    stream.length === 8 && chars === 9099,
+    stream.length === 8 && [9099, 9453].includes(chars),
     `${stream.length}, ${chars}`
   );
   const notable = await run('search_archive', { query: 'privacy', section: 'Notable Links 📌', limit: 12 });
