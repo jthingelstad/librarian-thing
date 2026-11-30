@@ -2202,19 +2202,60 @@ def _same_named_photo(url: str, image: str) -> bool:
 # the blog photo's name. The derivation is a cross-repo contract with
 # wt-builder src/server/integrations/images.ts (keyFor, MAX_WIDTH,
 # JPEG_QUALITY); tests/test_media_blog_copies.py pins it on a WT350 photo.
+#
+# The older issues' photos have the same names since 2026-11-28, when
+# weekly.thingelstad.com moved the 2,996 it hotlinked from micro.blog onto
+# the CDN (its issue #3, scripts/archive-photos.mjs: the same derivation,
+# kept in step with WT Builder's). Two things differ there. A page named
+# the upload by either of micro.blog's addresses for it, the blog's own
+# /uploads/ path or the CDN under account 890, and the name is derived from
+# the one the page used. And an animated GIF stays a GIF and an image with
+# transparency a PNG, so the name does not always end in .jpg.
 WT_BUILDER_REHOST_RE = re.compile(
-    r"^https://files\.thingelstad\.com/weekly-thing/(\d+)/images/[0-9a-f]{12}\.jpg$"
+    r"^https://files\.thingelstad\.com/weekly-thing/([^/]+)/images/([0-9a-f]{12})\.(?:jpg|png|gif)$"
 )
 WT_BUILDER_REHOST_MAX_WIDTH = 1200
 WT_BUILDER_REHOST_JPEG_QUALITY = 80
+_BLOG_UPLOAD_RE = re.compile(
+    r"^https://(?:www\.thingelstad\.com/uploads|cdn\.uploads\.micro\.blog/890)/(.+)$"
+)
+
+
+def _rehost_digest(source: str) -> str:
+    return hashlib.sha256(
+        f"{source}|w={WT_BUILDER_REHOST_MAX_WIDTH}|q={WT_BUILDER_REHOST_JPEG_QUALITY}".encode()
+    ).hexdigest()[:12]
 
 
 def wt_builder_rehost_url(source: str, issue_number: int | str) -> str:
     """The CDN URL WT Builder gives ``source`` when it rehosts it for an issue."""
-    digest = hashlib.sha256(
-        f"{source}|w={WT_BUILDER_REHOST_MAX_WIDTH}|q={WT_BUILDER_REHOST_JPEG_QUALITY}".encode()
-    ).hexdigest()[:12]
-    return f"https://files.thingelstad.com/weekly-thing/{issue_number}/images/{digest}.jpg"
+    return (
+        f"https://files.thingelstad.com/weekly-thing/{issue_number}/images/"
+        f"{_rehost_digest(source)}.jpg"
+    )
+
+
+def rehost_sources(image: str) -> tuple[str, ...]:
+    """The addresses a page may have named blog photo ``image`` by when its
+    copy was made: the photo's own URL, and for a micro.blog upload both of
+    micro.blog's addresses for the file."""
+    upload = _BLOG_UPLOAD_RE.match(image)
+    if not upload:
+        return (image,)
+    path = upload.group(1)
+    both = (
+        f"https://www.thingelstad.com/uploads/{path}",
+        f"https://cdn.uploads.micro.blog/890/{path}",
+    )
+    return (image, *(source for source in both if source != image))
+
+
+def is_rehost_of(url: str, image: str) -> bool:
+    """Whether ``url`` is the CDN copy of blog photo ``image``."""
+    rehost = WT_BUILDER_REHOST_RE.match(url)
+    return bool(rehost) and rehost.group(2) in {
+        _rehost_digest(source) for source in rehost_sources(image)
+    }
 
 
 class JournalPostIndex:
@@ -2224,6 +2265,9 @@ class JournalPostIndex:
         self.by_path: dict[str, list[JournalPost]] = {}
         self.by_day: dict[str, list[JournalPost]] = {}
         self.by_photo: dict[str, list[tuple[JournalPost, str]]] = {}
+        # Each photo under the name a CDN copy of it carries (the digest in
+        # ``WT_BUILDER_REHOST_RE``), one entry for each address it has.
+        self.by_rehost: dict[str, list[tuple[JournalPost, str]]] = {}
         self.by_id: dict[str, JournalPost] = {}
         for post in posts:
             self.by_id[str(post.microblog_id)] = post
@@ -2236,12 +2280,14 @@ class JournalPostIndex:
                 name = _hashed_photo_name(image)
                 if name:
                     self.by_photo.setdefault(name, []).append((post, image))
+                for source in rehost_sources(image):
+                    self.by_rehost.setdefault(_rehost_digest(source), []).append((post, image))
 
     def blog_photo(self, url: str, prefer: set[str]) -> tuple[JournalPost, str] | None:
         """The blog photo a Weekly Thing image copies: the same URL, else the
-        same micro.blog upload name, else (a WT Builder rehost) the photo of a
-        post the issue's Journal copies whose rehost URL it is, else (QA3
-        M2-2: a Shortcuts-era rehost or the micro.blog CDN form) the one
+        same micro.blog upload name, else (a CDN copy, as WT Builder and the
+        2026-11-28 archive move name them) the photo whose copy it is, else
+        (QA3 M2-2: a Shortcuts-era rehost or the micro.blog CDN form) the one
         photo of the copied posts with the same file name. Among several
         posts, a post the issue's Journal copies (``prefer``), else the
         earliest."""
@@ -2249,13 +2295,7 @@ class JournalPostIndex:
         if not found:
             rehost = WT_BUILDER_REHOST_RE.match(url)
             if rehost:
-                found = [
-                    (post, image)
-                    for post in (self.by_id.get(str(key)) for key in sorted(prefer))
-                    if post
-                    for image in post.images
-                    if wt_builder_rehost_url(image, rehost.group(1)) == url
-                ]
+                found = self.by_rehost.get(rehost.group(2)) or []
         if not found:
             # Only inside the copied posts, and only when one photo there has
             # the name: "img-7222.jpeg" elsewhere is another photo.
