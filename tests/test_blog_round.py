@@ -590,6 +590,46 @@ class WriteTests(Library):
         self.conn.commit()
         self.assertEqual(self.work.lost_to_alt(), [])
 
+    def _emptied_by_write_back(self) -> None:
+        """blog-100 as WT Builder's write-back left a filed post: no alt
+        edit of the round's, its categories gone on micro.blog."""
+        self.conn.execute("UPDATE sources SET categories = '[]' WHERE id = 'blog-100'")
+        self.conn.commit()
+        self.session.posts[LAKE]["categories"] = []
+
+    def test_restores_categories_the_write_back_emptied_only_for_named_posts(self):
+        self._emptied_by_write_back()
+        self.assertEqual(self.work.to_restore(), [])
+        said = self.work.write({"restore": [{"source_id": "blog-100"}]})
+        self.assertIn("left alone", said["left"][0])
+        self.assertEqual(self.session.posts[LAKE]["categories"], [])
+        with mock.patch.object(blog_round, "EMPTIED_BY_WRITE_BACK", frozenset({"blog-100"})):
+            lost = self.work.to_restore()
+            self.assertEqual([d["source_id"] for d in lost], ["blog-100"])
+            said = self.work.write({"restore": lost})
+        self.assertEqual(self.session.posts[LAKE]["categories"], ["Family"])
+        self.assertEqual(said["written"], ["blog-100: restored Family"])
+
+    def test_write_back_restore_leaves_jamie_set_refilled_and_restored_posts_alone(self):
+        self._emptied_by_write_back()
+        with mock.patch.object(blog_round, "EMPTIED_BY_WRITE_BACK", frozenset({"blog-100"})):
+            lost = self.work.to_restore()
+            self.session.posts[LAKE]["categories"] = ["Coffee"]
+            said = self.work.write({"restore": lost})
+            self.assertEqual(self.session.posts[LAKE]["categories"], ["Coffee"])
+            self.assertIn("categories again", said["left"][0])
+            self.conn.execute(
+                "INSERT INTO events (at, run, action, target, before, after, dry_run, result) "
+                "VALUES ('2026-12-01T14:00:00Z', 'r', 'categories', 'blog-100', '[]', "
+                "'[\"Family\"]', 0, 'ok')"
+            )
+            self.conn.commit()
+            self.assertEqual(self.work.to_restore(), [])
+            self.conn.execute("DELETE FROM events WHERE at = '2026-12-01T14:00:00Z'")
+            self.conn.execute("UPDATE filings SET jamie_set = 1 WHERE source_id = 'blog-100'")
+            self.conn.commit()
+            self.assertEqual(self.work.to_restore(), [])
+
     def test_featured_go_adds_featured_last_and_keeps_the_rest(self):
         said = self.work.write({"featured_go": [{"source_id": "blog-100", "url": LAKE}]})
         self.assertEqual(self.session.posts[LAKE]["categories"], ["Family", "Featured"])

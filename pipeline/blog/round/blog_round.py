@@ -62,6 +62,17 @@ NOT_FEATURED = frozenset({"link", "photo", "quote", "checkin", "automated"})
 # Before this, an alt edit replaced only the body and micro.blog emptied the
 # post's categories (31 posts, 10-22 to 10-28); from here it sends them too.
 ALT_KEPT_CATEGORIES_SINCE = "2026-11-03T13:15:00Z"
+# WT Builder's write-back did the same until wt-builder #20 (deployed
+# 2026-12-01 at 12:52Z): editing a journal post in an issue replaced its body
+# alone and emptied what the Librarian had filed. Its event log names the four
+# posts it reached after their filing (two on 10-25 for WT354, two on 11-14
+# for WT355). Jamie, 2026-12-01: "Approved: restore the Librarian's categories
+# on the four posts WT Builder's write-back emptied". A post is restored only
+# while it is still empty and its filing is still the Librarian's; a post
+# emptied any other way stays someone else's change, so this list never grows
+# without Jamie's line.
+EMPTIED_BY_WRITE_BACK = frozenset({"blog-6047516", "blog-6047517", "blog-6066754", "blog-6068597"})
+WRITE_BACK_KEPT_CATEGORIES_SINCE = "2026-12-01T12:52:00Z"
 FEATURED_AFTER_DAYS = 7
 
 
@@ -225,6 +236,34 @@ class Round:
             and d["source_id"] in last_alt
             and d["source_id"] not in written_since
         ]
+
+    def lost_to_write_back(self) -> list[dict[str, Any]]:
+        """Drifted posts WT Builder's write-back emptied: named in
+        ``EMPTIED_BY_WRITE_BACK``, live is empty, the filing is the
+        Librarian's, and the round has not written their categories since
+        the write-back was fixed."""
+        written_since = {
+            row["target"]
+            for row in self.conn.execute(
+                "SELECT target FROM events WHERE action = 'categories' AND dry_run = 0 AND at > ?",
+                (WRITE_BACK_KEPT_CATEGORIES_SINCE,),
+            )
+        }
+        return [
+            {"source_id": d["source_id"], "url": d["url"], "filed": d["filed"]}
+            for d in self.drift()
+            if d["source_id"] in EMPTIED_BY_WRITE_BACK
+            and not d["live"]
+            and d["filed"]
+            and not d["jamie_set"]
+            and d["source_id"] not in written_since
+        ]
+
+    def to_restore(self) -> list[dict[str, Any]]:
+        """Every filing an edit emptied by replacing a post's body alone: the
+        round's own alt edits and WT Builder's write-back."""
+        lost = {d["source_id"]: d for d in self.lost_to_alt() + self.lost_to_write_back()}
+        return list(lost.values())
 
     # Categories.
 
@@ -622,13 +661,13 @@ class Round:
         return 1
 
     def _restore_categories(self, entry: dict[str, Any], said: dict[str, list[str]]) -> int:
-        """Write back a filing the round's own alt edit emptied, only while
-        the post still matches ``lost_to_alt`` and micro.blog still shows it
-        empty (compare and set)."""
+        """Write back a filing a body-only edit emptied (the round's own alt
+        edit, or WT Builder's write-back), only while the post still matches
+        ``to_restore`` and micro.blog still shows it empty (compare and set)."""
         source_id = entry["source_id"]
-        lost = {d["source_id"]: d for d in self.lost_to_alt()}.get(source_id)
+        lost = {d["source_id"]: d for d in self.to_restore()}.get(source_id)
         if lost is None:
-            said["left"].append(f"{source_id}: not a post the alt edit emptied; left alone")
+            said["left"].append(f"{source_id}: not a post a body-only edit emptied; left alone")
             return 0
         live = self.micropub.source(lost["url"], uid(source_id))
         if live is None:
@@ -798,7 +837,7 @@ def report(day: str, result: dict[str, Any]) -> str:
     for d in result["drift"]:
         line = f"- {d['source_id']}: filed {d['filed']}, live {d['live']}"
         if d["source_id"] in restoring:
-            line += " (emptied by the round's own alt edit; --write restores it)"
+            line += " (emptied by an edit that replaced its body alone; --write restores it)"
         lines.append(line)
     if not result["drift"]:
         lines.append("Every filed post still carries what the Librarian last wrote.")
@@ -870,7 +909,7 @@ def run_round(
         "new_categories": work.new_categories(proposals),
         "alt": work.propose_alt(alt_limit),
         "drift": work.drift(),
-        "restore": work.lost_to_alt(),
+        "restore": work.to_restore(),
         "featured": work.featured_candidates(),
         "notes": work.notes,
     }
