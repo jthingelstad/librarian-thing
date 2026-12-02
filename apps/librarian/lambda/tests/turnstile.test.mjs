@@ -15,6 +15,7 @@ import {
   statsDay,
   turnstileAllows,
   turnstileClient,
+  turnstileClientReport,
   turnstileMode,
   turnstileModes,
   turnstileSiteForSource,
@@ -627,4 +628,62 @@ test('the client words', () => {
   assert.equal(words({ 'user-agent': 'SomethingElse/1.0' }).client, 'other');
   assert.equal(words({ origin: 'https://librarian.thingelstad.com' }).origin, 'listed', 'the MCP page posts to itself');
   assert.equal(words({ origin: 'https://evil.example' }).origin, 'other');
+});
+
+// 2026-12-02: a server-drawn form (the MCP email step) says why it has no
+// token and how long the widget held its button; only the log reads it.
+test('the page’s own words are kept small and never trusted', () => {
+  assert.deepEqual(turnstileClientReport({ turnstile_reason: 'script-blocked', turnstile_wait_ms: '5003' }), {
+    client_reason: 'script-blocked',
+    client_wait_ms: 5003
+  });
+  assert.deepEqual(turnstileClientReport({ turnstile_reason: 'error:110200' }), { client_reason: 'error:110200' });
+  assert.deepEqual(turnstileClientReport({ turnstile_reason: '<b>pat@example.com</b>', turnstile_wait_ms: '-4' }), {
+    client_reason: 'other'
+  });
+  assert.deepEqual(turnstileClientReport({ turnstile_wait_ms: '99999999' }), { client_wait_ms: 600000 });
+  assert.deepEqual(turnstileClientReport({ turnstile_wait_ms: '5003', turnstile_page_ms: '61000' }), {
+    client_wait_ms: 5003,
+    client_page_ms: 61000
+  });
+  assert.deepEqual(turnstileClientReport({ turnstile_page_ms: 'soon' }), {});
+  assert.deepEqual(turnstileClientReport({}), {});
+  assert.deepEqual(turnstileClientReport(null), {});
+});
+
+// 2026-12-02: a sign-in page drawn elsewhere (Thingy's) learns each site's
+// mode from the auth door's public /health, to hold or free its button as the
+// /authorize page does. The modes only: no key, secret or anything else new.
+test('the auth door’s /health says each sign-in page’s Turnstile mode', async () => {
+  const { handler } = await import('../dist/auth/handler.mjs');
+  const health = async () => {
+    const response = await handler(
+      { httpMethod: 'GET', path: '/health', headers: {} },
+      { awsRequestId: 'turnstile-health-test' }
+    );
+    assert.equal(response.statusCode, 200);
+    return JSON.parse(response.body);
+  };
+  await withEnv(
+    {
+      LIBRARIAN_RUNTIME_SECRET_ID: undefined,
+      TURNSTILE_MODE: undefined,
+      TURNSTILE_MODE_WEEKLY: undefined,
+      TURNSTILE_MODE_THINGY: undefined,
+      TURNSTILE_MODE_MCP: undefined
+    },
+    async () => {
+      const body = await health();
+      assert.deepEqual(body.turnstile_modes, { weekly: 'enforce', thingy: 'observe', mcp: 'observe' });
+      assert.doesNotMatch(JSON.stringify(body), /0x4AAAA|secret/i, 'no site key or secret rides along');
+    }
+  );
+  await withEnv(
+    { LIBRARIAN_RUNTIME_SECRET_ID: undefined, TURNSTILE_MODE_THINGY: 'enforce', TURNSTILE_MODE_MCP: 'off' },
+    async () => {
+      const body = await health();
+      assert.equal(body.turnstile_modes.thingy, 'enforce');
+      assert.equal(body.turnstile_modes.mcp, 'off');
+    }
+  );
 });

@@ -26,7 +26,7 @@ import {
 } from '../shared/magic-login.mjs';
 import type { MagicRedeemResult, Subscriber } from '../shared/magic-login.mjs';
 import { checkRateLimit } from '../shared/rate-limit.mjs';
-import { checkTurnstile, turnstileSiteForSource, turnstileTokenFrom } from '../shared/turnstile.mjs';
+import { checkTurnstile, turnstileModes, turnstileSiteForSource, turnstileTokenFrom } from '../shared/turnstile.mjs';
 import type { TurnstileSurface } from '../shared/turnstile.mjs';
 import {
   chatDailyQuota,
@@ -1172,7 +1172,14 @@ function healthHandler(event: LibrarianHttpEvent) {
       service: 'weekly-thing-librarian-auth',
       model: agentModel(),
       contract_version: LIBRARIAN_CONTRACT_VERSION,
-      ...buildInfo()
+      ...buildInfo(),
+      // Each sign-in page's Turnstile mode (2026-12-02), so a page drawn
+      // elsewhere (Thingy's sign-in) can hold its button where a post
+      // without a token would be refused (enforce) and free it where it would
+      // not (observe), as the /authorize page does. Not a secret: anyone
+      // learns it by posting. weekly, thingy and mcp only: Release Notes'
+      // server has no page and always observes.
+      turnstile_modes: turnstileModes()
     },
     event
   );

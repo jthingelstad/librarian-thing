@@ -255,6 +255,41 @@ export function turnstileTokenFrom(body: Record<string, unknown> | null | undefi
     .slice(0, 2048);
 }
 
+/** What a server-drawn page said about its widget, for the log only (never trusted). */
+export interface TurnstileClientReport {
+  client_reason?: string;
+  client_wait_ms?: number;
+  client_page_ms?: number;
+}
+
+/**
+ * The page's own words from a form drawn with the widget (the MCP connector's
+ * email step, auth/authorize-turnstile.mts): `turnstile_reason` (why there is
+ * no token: `no-script`, `no-widget`, `script-blocked`, `solving-timeout`,
+ * `error:<code>` and the rest; anything not shaped like one is `other`),
+ * `turnstile_wait_ms` and `turnstile_page_ms`. Since 2026-12-02 the wait is
+ * how long the widget held the button from the page being drawn (the time
+ * the widget took), and the page time is how long the page had been open at
+ * the press. Kept small: a reason of at most 40 safe characters, times as
+ * whole milliseconds up to ten minutes. They go to the log line and nowhere
+ * else, and never change a verdict.
+ */
+export function turnstileClientReport(body: Record<string, unknown> | null | undefined): TurnstileClientReport {
+  const text = (key: string) => String(body?.[key] ?? '').trim();
+  const ms = (key: string) => {
+    const value = text(key);
+    return /^[0-9]{1,9}$/.test(value) ? Math.min(Number(value), 600_000) : undefined;
+  };
+  const reason = text('turnstile_reason');
+  const wait = ms('turnstile_wait_ms');
+  const page = ms('turnstile_page_ms');
+  return {
+    ...(reason ? { client_reason: /^[a-z0-9:-]{1,40}$/.test(reason) ? reason : 'other' } : {}),
+    ...(wait !== undefined ? { client_wait_ms: wait } : {}),
+    ...(page !== undefined ? { client_page_ms: page } : {})
+  };
+}
+
 /** The day a check counts toward, in Central time (the digest's day). */
 export function statsDay(at = Date.now()) {
   return new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
@@ -460,6 +495,8 @@ export async function checkTurnstile(
     site?: TurnstileCheckSite;
     /** What the caller said it was, for the log: a listed `source`, `none` or `unlisted` (never free text). */
     source?: string;
+    /** The page's own words (`turnstileClientReport`), logged as they are; never part of the verdict. */
+    report?: TurnstileClientReport;
   },
   deps: Deps = {}
 ): Promise<TurnstileVerdict> {
@@ -489,6 +526,7 @@ export async function checkTurnstile(
       reused,
       codes,
       email_hash: input.emailHash,
+      ...(input.report || {}),
       ...extra
     });
     return verdict;
