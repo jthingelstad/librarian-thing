@@ -30,7 +30,19 @@ import {
   verifyPkce
 } from '../shared/oauth-store.mjs';
 import { checkRateLimit } from '../shared/rate-limit.mjs';
-import { checkTurnstile, turnstileSiteKey, turnstileTokenFrom } from '../shared/turnstile.mjs';
+import {
+  checkTurnstile,
+  turnstileClientReport,
+  turnstileMode,
+  turnstileSiteKey,
+  turnstileTokenFrom
+} from '../shared/turnstile.mjs';
+import {
+  AUTHORIZE_TURNSTILE_JS_HASH,
+  AUTHORIZE_TURNSTILE_STYLE,
+  turnstileScriptHtml,
+  turnstileSlotHtml
+} from './authorize-turnstile.mjs';
 import { consumeDailyQuotaStrict } from '../shared/quota.mjs';
 import { emailHash, normalizeEmail } from '../shared/session.mjs';
 
@@ -42,6 +54,8 @@ const REGISTER_RATE_LIMIT_MAX = 10;
 const TOKEN_RATE_LIMIT_MAX = 120;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const DEFAULT_CLIENT_NAME = 'MCP client';
+/** The email step's widget action; shared/turnstile.mts `EXPECTED_WIDGETS` holds it. */
+const MCP_TURNSTILE_ACTION = 'mcp-signin';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -231,8 +245,9 @@ function escapeHtml(value: string) {
 }
 
 // Minimal page shell matching Thingy's sign-in look: dark-friendly, the
-// Thingy robot, system font stack. All styling inline; CSP forbids scripts.
-function pageHtml(title: string, inner: string) {
+// Thingy robot, system font stack. All styling inline; CSP forbids scripts,
+// but for the email step's own Turnstile script, allowed by its hash.
+function pageHtml(title: string, inner: string, extraStyle = '') {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -264,7 +279,7 @@ button { width: 100%; font-size: 1rem; padding: 0.65rem; border: 0; border-radiu
 @media (prefers-color-scheme: dark) { button { color: #0d1513; } }
 button.secondary { background: transparent; color: inherit; border: 1px solid var(--border); margin-top: 0.6rem; }
 form { margin: 0; }
-</style>
+${extraStyle ? `${extraStyle}\n` : ''}</style>
 </head>
 <body>
 <main class="card">
@@ -313,21 +328,36 @@ function emailCookie(email: string): string {
   return `${EMAIL_COOKIE}=${encodeURIComponent(email)}; Path=/authorize; Max-Age=${EMAIL_COOKIE_MAX_AGE}; Secure; HttpOnly; SameSite=Lax`;
 }
 
+// The email step sends a code, so it carries Cloudflare Turnstile
+// (auth/authorize-turnstile.mts has the design, 2026-12-02): the widget is
+// always shown, and the page's script holds the button until it gives a
+// token. The server tells the page this site's mode: `data-hold` in enforce,
+// where a post without a token would be refused, so the button stays held
+// when the check can't run; in observe it comes free with the reason. In
+// `off` no widget and no script are drawn. Without scripts the form posts as
+// drawn, saying `no-script`.
 function emailStepPage(pendingId: string, clientName: string, errorMessage = '', rememberedEmail = '') {
+  const mode = turnstileMode('mcp');
+  const widget = mode !== 'off';
   const inner = `<h1>Connect ${escapeHtml(clientName)}</h1>
 <p>Sign in with your Weekly Thing subscriber email to unlock Jamie&rsquo;s full archive &mdash; newsletter, blog, and podcast. Thingy will email you a six-digit code.</p>
 ${errorMessage ? `<p class="error">${escapeHtml(errorMessage)}</p>` : ''}
-<form method="post" action="authorize">
+<form method="post" action="authorize"${widget ? ' data-turnstile' : ''}>
 ${hiddenPendingField(pendingId)}
 <input type="hidden" name="step" value="email">
 <input type="email" name="email" placeholder="you@example.com" autocomplete="email" value="${escapeHtml(rememberedEmail)}" required autofocus>
-<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey())}" data-action="mcp-signin" data-appearance="interaction-only" data-refresh-expired="auto"></div>
-<button type="submit">Email me a code</button>
-</form>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
-  // Turnstile renders into .cf-turnstile and adds cf-turnstile-response to
-  // the form; it shows itself only when Cloudflare wants a click.
-  return htmlResponse(200, pageHtml('Sign in to Thingy', inner), {}, { turnstile: true });
+${widget ? turnstileSlotHtml(turnstileSiteKey(), MCP_TURNSTILE_ACTION, mode === 'enforce') + '\n' : ''}<button type="submit">Email me a code</button>
+</form>${widget ? `\n${turnstileScriptHtml()}` : ''}`;
+  if (!widget) return htmlResponse(200, pageHtml('Sign in to Thingy', inner));
+  return htmlResponse(
+    200,
+    pageHtml('Sign in to Thingy', inner, AUTHORIZE_TURNSTILE_STYLE),
+    {},
+    {
+      turnstile: true,
+      scriptHashes: [AUTHORIZE_TURNSTILE_JS_HASH]
+    }
+  );
 }
 
 function codeStepPage(pendingId: string, email: string, errorMessage = '') {
@@ -481,7 +511,8 @@ async function handleEmailStep(
     emailHash: emailHash(email),
     surface: 'mcp_signin',
     site: 'mcp',
-    source: 'mcp-authorize'
+    source: 'mcp-authorize',
+    report: turnstileClientReport(body)
   });
   if (!turnstile.allowed) {
     return emailStepPage(

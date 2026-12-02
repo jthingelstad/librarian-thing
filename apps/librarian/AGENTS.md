@@ -210,7 +210,39 @@ runtime secret; it was made with the `cf` CLI on Otto.
 - The pages load Cloudflare's script only when someone starts typing an
   email (weekly forms, Thingy sign-in); the MCP email-step page loads it
   with the page and is the only OAuth page whose CSP allows
-  `challenges.cloudflare.com`. Tests: `lambda/tests/turnstile.test.mjs`.
+  `challenges.cloudflare.com` (and its own inline script, by its sha256
+  hash, nothing else). Tests: `lambda/tests/turnstile.test.mjs`.
+- **The MCP email step follows Cloudflare's guide for a sign-in form
+  (2026-12-02)**, as Road Sign Math's form does (the owner: "I would like to
+  update all the other Turnstile enabled login pages to follow these same
+  best practices"). `auth/authorize-turnstile.mts` holds the design and the
+  page's script. Before it the widget was hidden (`interaction-only`) and the
+  button always posted, token or not. Now the widget is always shown
+  (`appearance: 'always'`, `size: 'flexible'`, managed, action `mcp-signin`),
+  and the script holds the button ("Checking your browser…", or "Check the
+  box above to continue." while a checkbox shows) until the widget gives a
+  token; a press then posts at once, once. A check that can't run is said
+  before any press (`BLOCKED`, `UNSUPPORTED`, `STUCK`, after 15 seconds with
+  no token and no checkbox): the words are the owner's, so change them only
+  with the owner's go. The server draws the mode on the slot: in `enforce`
+  (`data-hold`) the button stays held, the sentence drawn as an error; in
+  `observe` it comes free, the sentence ends "You can still sign in." and the
+  post carries its reason; in `off` no widget and no script are drawn. A
+  token that comes later frees it either way; one that expires holds it
+  again. Without scripts the form posts as drawn, saying `no-script`. The
+  post's `turnstile_reason`, `turnstile_wait_ms` (since 2026-12-02: how long
+  the widget held the button from the page being drawn) and
+  `turnstile_page_ms` reach only the `turnstile_checked` line, as
+  `client_reason`, `client_wait_ms` and `client_page_ms`
+  (`turnstileClientReport`), never a verdict. Tests:
+  `lambda/tests/authorize-turnstile.test.mjs` (the script on a made-up page)
+  and `lambda/tests/oauth-authorize-lookup.test.mjs` (the page per mode).
+- **Each site's mode is public on the auth door's `/health`** (2026-12-02):
+  `turnstile_modes: {weekly, thingy, mcp}`, each `off`, `observe` or
+  `enforce`, so a page drawn elsewhere (Thingy's sign-in, through its
+  `/api/health`) can hold its button in enforce and free it in observe. The
+  mode is not a secret (a post learns it); nothing else rides along. It is
+  read per request, not cached, and is not in the versioned `/auth` contract.
 
 ## Deploy
 

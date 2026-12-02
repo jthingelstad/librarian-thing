@@ -6,6 +6,7 @@
 // same page as before; only the status changed. Correct refusals (bad input,
 // not a subscriber, a wrong code) stay 200 pages.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { handler as authHandler } from '../dist/auth/handler.mjs';
 import { dynamodb } from '../dist/shared/aws-clients.mjs';
@@ -172,8 +173,9 @@ test('email step: a Turnstile refusal under enforce says so and asks nothing of 
       '<p class="error">We couldn’t confirm you’re not a bot. Try again, or email jamie@thingelstad.com.</p>'
     )
   );
-  // The page comes back with a fresh widget and the address kept.
-  assert.match(refused.body, /class="cf-turnstile"/);
+  // The page comes back with a fresh widget and the address kept; in enforce
+  // the widget's slot tells the page's script to hold the button.
+  assert.match(refused.body, /<div class="ts-slot" data-sitekey="[^"]+" data-action="mcp-signin" data-hold><\/div>/);
   assert.match(refused.body, /value="reader@example.com"/);
 });
 
@@ -198,4 +200,66 @@ test('code step: a failed Buttondown lookup on redeem answers 502 with the same 
   });
   assert.equal(wrong.statusCode, 200);
   samePageApartFrom(failed, REDEEM_FAILED, wrong, 'That code is not right or has expired. Check the newest email.');
+});
+
+// 2026-12-02: the email step follows Cloudflare's guide for a sign-in form
+// (auth/authorize-turnstile.mts): the widget always shown, the button held by
+// the page's script until a token, and the mode drawn on the page by the server.
+test('email step, observe: the widget is always shown, the script is allowed by its hash, the button is drawn pressable', async () => {
+  const page = await withFlow('awaiting_email', 503, () => postAuthorize({ step: 'email', email: 'nope' }), 'observe');
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /<form method="post" action="authorize" data-turnstile>/);
+  assert.match(page.body, /<div class="ts-slot" data-sitekey="[^"]+" data-action="mcp-signin"><\/div>/, 'no hold');
+  assert.match(page.body, /<input type="hidden" name="turnstile_reason" value="no-script">/);
+  assert.match(page.body, /<p class="ts-note" role="status" hidden><\/p>/);
+  // Without scripts the form is as it was: the button is pressable as drawn.
+  assert.match(page.body, /<button type="submit">Email me a code<\/button>/);
+  assert.doesNotMatch(page.body, /interaction-only|class="cf-turnstile"|api\.js" async defer/);
+  const script = /<script>([\s\S]*?)<\/script>/.exec(page.body)?.[1];
+  assert.ok(script, 'the page script is inline');
+  const hash = `'sha256-${createHash('sha256').update(script, 'utf8').digest('base64')}'`;
+  const csp = page.headers['content-security-policy'];
+  assert.ok(csp.includes(`script-src ${hash} https://challenges.cloudflare.com;`), csp);
+  assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe/, 'no unsafe-inline or unsafe-eval for scripts');
+});
+
+test('email step, off: no widget, no script, and the CSP allows none', async () => {
+  const page = await withFlow('awaiting_email', 503, () => postAuthorize({ step: 'email', email: 'nope' }), 'off');
+  assert.match(page.body, /<form method="post" action="authorize">/);
+  assert.doesNotMatch(page.body, /ts-slot|<script|turnstile_reason/);
+  assert.doesNotMatch(page.headers['content-security-policy'], /script-src/);
+});
+
+test('email step: the page’s own words reach the log line, kept small, and change no verdict', async () => {
+  const logged = [];
+  const original = console.log;
+  console.log = (line) => logged.push(String(line));
+  let response;
+  try {
+    response = await withFlow(
+      'awaiting_email',
+      503,
+      () =>
+        postAuthorize({
+          step: 'email',
+          email: EMAIL,
+          turnstile_token: '',
+          turnstile_reason: 'script-blocked',
+          turnstile_wait_ms: '3500',
+          turnstile_page_ms: '4000'
+        }),
+      'observe'
+    );
+  } finally {
+    console.log = original;
+  }
+  assert.equal(response.statusCode, 502, 'observe went ahead to Buttondown, as before');
+  const line = logged.map((entry) => JSON.parse(entry)).find((entry) => entry.message === 'turnstile_checked');
+  assert.ok(line, 'one turnstile_checked line');
+  assert.equal(line.result, 'missing');
+  assert.equal(line.allowed, true);
+  assert.equal(line.client_reason, 'script-blocked');
+  assert.equal(line.client_wait_ms, 3500);
+  assert.equal(line.client_page_ms, 4000);
 });

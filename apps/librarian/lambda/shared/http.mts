@@ -108,8 +108,11 @@ export function htmlResponse(
   statusCode: number,
   html: string,
   headers: Record<string, string> = {},
-  options: { turnstile?: boolean } = {}
+  options: { turnstile?: boolean; scriptHashes?: string[] } = {}
 ): LibrarianHttpResponse {
+  // A page's own inline script is allowed by its hash only (the /authorize
+  // email step's Turnstile script, auth/authorize-turnstile.mts).
+  const scriptSources = [...(options.scriptHashes || []), TURNSTILE_ORIGIN].join(' ');
   return {
     statusCode,
     headers: {
@@ -117,7 +120,7 @@ export function htmlResponse(
       // Only the page that sends a sign-in code loads Cloudflare Turnstile
       // (its script and its challenge iframe).
       'content-security-policy': options.turnstile
-        ? `${PAGE_CSP}; script-src ${TURNSTILE_ORIGIN}; frame-src ${TURNSTILE_ORIGIN}`
+        ? `${PAGE_CSP}; script-src ${scriptSources}; frame-src ${TURNSTILE_ORIGIN}`
         : PAGE_CSP,
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
