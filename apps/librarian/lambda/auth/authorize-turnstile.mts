@@ -133,7 +133,8 @@ export const AUTHORIZE_TURNSTILE_JS = `(() => {
     if (interactive) return arm();
     stop(lastError || (loaded ? 'solving-timeout' : 'loading-timeout'));
   };
-  const arm = () => { if (timer) clearTimeout(timer); timer = setTimeout(giveUp, ${GIVE_UP_MS}); };
+  const disarm = () => { if (timer) clearTimeout(timer); timer = 0; };
+  const arm = () => { disarm(); timer = setTimeout(giveUp, ${GIVE_UP_MS}); };
   show();
   arm();
   window.${ONLOAD} = () => {
@@ -150,10 +151,12 @@ export const AUTHORIZE_TURNSTILE_JS = `(() => {
         retry: 'auto',
         'retry-interval': ${RETRY_INTERVAL_MS},
         'response-field': false,
-        callback: (t) => { token = t; final = ''; lastError = ''; interactive = false; show(); },
+        callback: (t) => { token = t; final = ''; lastError = ''; interactive = false; disarm(); show(); },
         'expired-callback': () => { token = ''; show(); arm(); },
-        'before-interactive-callback': () => { interactive = true; show(); },
-        'after-interactive-callback': () => { interactive = false; show(); },
+        // A checkbox that shows after the clock gave up means the check can go on: the hint
+        // follows the widget, and the clock runs again for whatever comes after the checkbox.
+        'before-interactive-callback': () => { interactive = true; final = ''; show(); arm(); },
+        'after-interactive-callback': () => { interactive = false; show(); if (!token && !final) arm(); },
         'unsupported-callback': () => stop('unsupported'),
         'error-callback': (code) => {
           token = '';
@@ -162,6 +165,10 @@ export const AUTHORIZE_TURNSTILE_JS = `(() => {
           interactive = false;
           if (finalCodes.indexOf(clean) !== -1) final = lastError;
           show();
+          // The clock stopped when the token came, so a retry that stalls gets a wait of its own.
+          // A clock that is running is left alone: errors that keep coming every retry interval
+          // must not push the end away for ever.
+          if (!final && !timer) arm();
           return false;
         }
       });
