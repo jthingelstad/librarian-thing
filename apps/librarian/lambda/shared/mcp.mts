@@ -630,7 +630,7 @@ export function initializeResult(requestedVersion: unknown) {
     capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} },
     serverInfo: {
       name: 'librarian',
-      title: "The Librarian - Jamie Thingelstad's archive",
+      title: "thingelstad.com MCP - Jamie Thingelstad's archive",
       version: serverVersion(),
       // SEP-973 icon metadata (spec 2025-11-25). claude.ai currently ignores
       // this and derives custom-connector avatars from the registrable
@@ -646,7 +646,7 @@ export function initializeResult(requestedVersion: unknown) {
       ]
     },
     instructions: [
-      "Tools for exploring Jamie Thingelstad's public archive: The Weekly Thing newsletter,",
+      "The thingelstad.com MCP: tools for exploring Jamie Thingelstad's public archive: The Weekly Thing newsletter,",
       "the thingelstad.com blog, the Another Thing podcast, and Things I've built, the registry of",
       "Jamie's projects at thingelstad.xyz, plus Linking Things, every public link Jamie has saved.",
       'Start broad with search_archive, then deepen with get_source; use archive_lens for',

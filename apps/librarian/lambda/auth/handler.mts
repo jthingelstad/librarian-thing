@@ -1224,19 +1224,20 @@ export async function handleAuthRequest(
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' },
         body: [
           '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-          '<title>The Librarian</title>',
+          '<title>thingelstad.com MCP</title>',
           '<link rel="icon" href="https://thingy.thingelstad.com/img/thingy.png">',
           '<link rel="apple-touch-icon" href="https://thingy.thingelstad.com/img/thingy.png">',
           '<meta property="og:image" content="https://thingy.thingelstad.com/img/thingy.png">',
-          '<meta name="description" content="The Librarian - the archive API behind Thingy, Jamie Thingelstad\u2019s sidekick.">',
+          '<meta name="description" content="thingelstad.com MCP - Jamie Thingelstad\u2019s public archive for AI clients, and the archive API behind Thingy.">',
           '<style>:root{color-scheme:light dark;--bg:#f6f8f5;--text:#17211f;--accent:#14776f}',
           '@media (prefers-color-scheme:dark){:root{--bg:#101716;--text:#eaf0ed;--accent:#65c8bc}}',
           'body{background:var(--bg);color:var(--text)}a{color:var(--accent)}</style>',
           '</head><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:3rem;">',
           '<img src="https://thingy.thingelstad.com/img/thingy.png" alt="Thingy" width="120" height="120">',
-          '<h1>The Librarian</h1>',
-          '<p>The archive API behind <a href="https://thingy.thingelstad.com/">Thingy</a>. ',
-          'Connect an AI via <a href="https://thingy.thingelstad.com/connect/">MCP</a>.</p>',
+          '<h1>thingelstad.com MCP</h1>',
+          '<p>Jamie Thingelstad\u2019s public archive for AI clients. ',
+          '<a href="https://thingy.thingelstad.com/connect/">Connect an AI</a> at librarian.thingelstad.com/mcp. ',
+          'It is also the archive API behind <a href="https://thingy.thingelstad.com/">Thingy</a>.</p>',
           '</body></html>'
         ].join('')
       };

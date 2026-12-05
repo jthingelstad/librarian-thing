@@ -53,7 +53,8 @@ copy of the archive), the corpus builds, and the API that serves them.
   caches each corpus for a container's life). The `/retrieve` endpoint is a
   versioned contract; Thingy is a live client across a repo boundary.
 - The same tool registry that answers Thingy's chat is published as an
-  **MCP server** (`librarian.thingelstad.com/mcp`, OAuth 2.1 sign-in), so
+  **MCP server**, the thingelstad.com MCP (`librarian.thingelstad.com/mcp`,
+  OAuth 2.1 sign-in; the Librarian is the system behind it), so
   Claude, ChatGPT, and other MCP clients query the archive with identical
   tools, plus resources and prompts. It is for Jamie and for readers:
   Weekly Thing subscribers connect with the steps on

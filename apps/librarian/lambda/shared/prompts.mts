@@ -160,7 +160,12 @@ export function promptFingerprint(): string {
 //        sits in an agent span no voice filter reads, and corpus_stats
 //        counts it under agent. Built into the links corpus, so it shows
 //        from the next links build.
-export const MCP_SERVER_VERSION = '2.13.1';
+// 2.14.0 (2026-12-05): the public name. The MCP is the thingelstad.com MCP
+//        (Jamie): serverInfo.title, the server instructions, the prompts and
+//        the identity page say so. serverInfo.name stays librarian, the
+//        machine id clients key on; the address, librarian:// resources and
+//        source ids are unchanged. No tool, argument or field changes.
+export const MCP_SERVER_VERSION = '2.14.0';
 
 export function serverVersion() {
   return `${MCP_SERVER_VERSION}+tools.${promptFingerprint()}`;
