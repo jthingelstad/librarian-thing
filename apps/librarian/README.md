@@ -94,7 +94,7 @@ never pass through git: Jamie places them in the library's
 | POST | `/register` | none (rate limited) | OAuth dynamic client registration (RFC 7591 subset, public clients only) |
 | GET/POST | `/authorize` | emailed sign-in code | OAuth authorization pages: email, code, consent, then redirect with an auth code |
 | POST | `/token` | PKCE (public client) | OAuth token endpoint: `authorization_code` + PKCE and rotating `refresh_token` grants |
-| GET | `/`, `/favicon.ico` | none | Librarian identity page and Thingy favicon (MCP clients fetch these for the connector icon) |
+| GET | `/`, `/favicon.ico` | none | thingelstad.com MCP identity page and Thingy favicon (MCP clients fetch these for the connector icon) |
 
 ## OAuth authorization server (MCP surface)
 
@@ -131,7 +131,8 @@ rather than weakening the existing schema.
 
 ## Published MCP surface
 
-`contracts/mcp-surface.json` (plus a SHA-256 sidecar) is the MCP server as a client
+`contracts/mcp-surface.json` (plus a SHA-256 sidecar) is the MCP server, publicly the
+thingelstad.com MCP (serverInfo.title; the machine name `librarian` stays), as a client
 sees it: the tools exactly as `tools/list` declares them, which doors offer each,
 retired tools, resources and templates, prompts with their rendered call sequence,
 error codes with next steps, the result cap, budgets, OAuth facts, and the server

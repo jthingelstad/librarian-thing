@@ -42,7 +42,7 @@ const PROMPTS: PromptDefinition[] = [
     ],
     text: ({ topic }) =>
       [
-        `Trace how Jamie Thingelstad's thinking on "${topic}" changed over time, using the Librarian tools.`,
+        `Trace how Jamie Thingelstad's thinking on "${topic}" changed over time, using the thingelstad.com MCP tools.`,
         '',
         `1. Call archive_lens with topic "${topic}", voice "jamie" and operation "by_year": when Jamie wrote about it in Jamie's own words, and how much each year.`,
         '2. Pick three to five turning points: the first mention, the busiest years, any year the position shifts, and the latest mention. Read each with get_source (pass its id; pass section to read one part whole).',
@@ -61,7 +61,7 @@ const PROMPTS: PromptDefinition[] = [
     check: ({ year }) => (/^(19|20)\d{2}$/.test(year) ? '' : 'year must be a four-digit year'),
     text: ({ year }) =>
       [
-        `Write a year in review of ${year} from Jamie Thingelstad's archive, using the Librarian tools.`,
+        `Write a year in review of ${year} from Jamie Thingelstad's archive, using the thingelstad.com MCP tools.`,
         '',
         `1. corpus_stats with year_range [${year}, ${year}]: how much was published where, and the year's distinctive terms and domains.`,
         `2. list_content with year_range [${year}, ${year}] and source_kind "weekly_thing" for the issues; again with source_kind "blog" for the posts.`,
@@ -109,7 +109,7 @@ const PROMPTS: PromptDefinition[] = [
     check: ({ date }) => (!date || isCalendarDate(date) ? '' : 'date must be a calendar day as MM-DD or YYYY-MM-DD'),
     text: ({ date }) =>
       [
-        `Show what Jamie Thingelstad published this week in past years${date ? ` (around ${date})` : ''}, using the Librarian tools.`,
+        `Show what Jamie Thingelstad published this week in past years${date ? ` (around ${date})` : ''}, using the thingelstad.com MCP tools.`,
         '',
         `1. on_this_day with ${date ? `date "${date}" and ` : ''}window_days 3.`,
         '2. For each year with something, pick the one or two most interesting items; read one with get_source when its excerpt is not enough.',
@@ -130,7 +130,7 @@ const PROMPTS: PromptDefinition[] = [
     ],
     text: ({ subject }) =>
       [
-        `Write a research brief on "${subject}" from Jamie Thingelstad's archive, using the Librarian tools.`,
+        `Write a research brief on "${subject}" from Jamie Thingelstad's archive, using the thingelstad.com MCP tools.`,
         '',
         `1. archive_lens with topic "${subject}" and operation "first_last": when it first and last appears, and where.`,
         `2. archive_lens with topic "${subject}", operation "timeline" and voice "jamie": what Jamie said about it, as opposed to what Jamie linked.`,

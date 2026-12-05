@@ -706,7 +706,7 @@ def mcp_detail_record(
             "final_answer_available": False,
             "feedback_available": False,
             "note": (
-                "The Librarian MCP server does not receive the external client's prompt, final "
+                "The thingelstad.com MCP server does not receive the external client's prompt, final "
                 "synthesis, or reader feedback; do not infer final-answer quality from this record."
             ),
         },
