@@ -8,7 +8,12 @@ over HTTPS, and the links corpus build reads those stable local copies
 instead of fetching the live site at build time:
 
 - ``links.json``: one row per saved link (id, hash, url, title, note, saved,
-  tags, toread, permalink, kind), newest first. A link's id is the first 12
+  tags, toread, permalink, kind), newest first. Linking Things publishes the
+  rows in parts since 2026-12-05, one file a year listed in an index
+  (``/years/links.json``, ``version`` 2, each part's url, count and sha256);
+  the importer reads the index, fetches every part, checks each against the
+  index and joins them. A source with the rows in one file (``links`` rather
+  than ``parts``) still reads as before. A link's id is the first 12
   hex characters of the md5 of its URL exactly as saved; it is taken as
   published and never recomputed here.
 - ``issues.json``: the links each Weekly Thing issue carried, joined to the
@@ -25,6 +30,7 @@ the blog ingest refuses a partial walk.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -170,12 +176,57 @@ def dangling_ids(issues: dict[str, Any], link_ids: set[str]) -> list[str]:
     )
 
 
-def fetch(source: str) -> Any:
+def fetch_bytes(source: str) -> bytes:
     if source.startswith(("http://", "https://")):
         response = requests.get(source, timeout=60, headers={"Accept": "application/json"})
         response.raise_for_status()
-        return response.json()
-    return json.loads(Path(source).read_text(encoding="utf-8"))
+        return response.content
+    return Path(source).read_bytes()
+
+
+def fetch(source: str) -> Any:
+    return json.loads(fetch_bytes(source))
+
+
+def _part_source(index_source: str, entry: dict[str, Any]) -> str:
+    """Where a part is: its url, or for an index read from disk, the same
+    place under the index's folder (``<year>/links.json`` beside it)."""
+    if index_source.startswith(("http://", "https://")):
+        return str(entry["url"])
+    return str(Path(index_source).parent / str(entry["year"]) / "links.json")
+
+
+def fetch_links(source: str) -> Any:
+    """Linking Things' rows as one payload (``site``, ``count``, ``links``):
+    the parts an index lists, each checked against the index (its sha256,
+    year and count) and joined in the index's order; or a payload that
+    already holds ``links``, as it is."""
+    payload = fetch(source)
+    if not isinstance(payload, dict) or "parts" not in payload:
+        return payload
+    if payload.get("version") != 2:
+        raise RuntimeError(f"links index version {payload.get('version')!r} is not 2")
+    parts = payload.get("parts")
+    if not isinstance(parts, list) or not parts:
+        raise RuntimeError("links index lists no parts")
+    rows: list[Any] = []
+    for entry in parts:
+        if not isinstance(entry, dict) or not isinstance(entry.get("year"), int):
+            raise RuntimeError("a links index part has no year")
+        raw = fetch_bytes(_part_source(source, entry))
+        if hashlib.sha256(raw).hexdigest() != entry.get("sha256"):
+            raise RuntimeError(f"links part {entry['year']} is not the sha256 the index gives")
+        part = json.loads(raw)
+        links = part.get("links") if isinstance(part, dict) else None
+        if not isinstance(links, list) or part.get("year") != entry["year"]:
+            raise RuntimeError(f"links part {entry['year']} is not a year of links")
+        if len(links) != entry.get("count"):
+            raise RuntimeError(
+                f"links part {entry['year']} holds {len(links)} links, "
+                f"the index says {entry.get('count')}"
+            )
+        rows.extend(links)
+    return {"site": payload.get("site"), "count": payload.get("count"), "links": rows}
 
 
 def previous_count(path: Path) -> int:
@@ -212,7 +263,11 @@ def write_snapshot(snapshot: dict[str, Any], output: Path) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--links-source", default=LINKS_URL, help="links.json URL or local path")
+    parser.add_argument(
+        "--links-source",
+        default=LINKS_URL,
+        help="the links index (or a links.json) URL or local path",
+    )
     parser.add_argument(
         "--issues-source", default=LINK_ISSUES_URL, help="issues.json URL or local path"
     )
@@ -225,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     output_dir = Path(args.output_dir)
     try:
-        links = normalize_links(fetch(args.links_source))
+        links = normalize_links(fetch_links(args.links_source))
         link_ids = {link["id"] for link in links["links"]}
         issues = normalize_issues(fetch(args.issues_source))
     except (RuntimeError, ValueError, requests.RequestException) as error:
