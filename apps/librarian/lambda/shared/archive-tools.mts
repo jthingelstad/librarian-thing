@@ -63,6 +63,7 @@ import {
   sourceLabel
 } from './source-identity.mjs';
 import type { Corpus, CorpusChunk } from './retrieval.mjs';
+import { savedLinkForUrl } from './saved-link-url.mjs';
 import { normalizeScope, scopeKinds } from './scope.mjs';
 
 interface ArchiveRecord extends CorpusChunk {
@@ -1274,7 +1275,7 @@ function getSourceFormat(value: unknown): GetSourceFormat {
 
 async function toolGetSource(input: ToolArgs = {}, context: ToolContext = {}) {
   const bundle = await findSourceBundle(input, context);
-  if (!bundle) return { error: 'Source not found.' };
+  if (!bundle) return sourceNotFound(input, 'Source not found.');
   if ('ambiguous' in bundle) return ambiguousSource(bundle);
   const format = getSourceFormat(input.format);
   const { kind, record, chunks, links } = bundle;
@@ -2520,8 +2521,28 @@ async function findSourceBundle(
     const found = await bundleIn(kind, input, { referenceOnly: true });
     if (found) return found;
   }
-  // A document's own url, if it has one.
-  return input.url || input.permalink ? documentBundle(await loadCorpus('reference'), input) : null;
+  const url = input.url || input.permalink;
+  if (!url) return null;
+  // A document's own url, if it has one; else the address of a page Jamie
+  // saved on Linking Things, matched as links_get matches it (MCP 2.13.0).
+  return documentBundle(await loadCorpus('reference'), input) || savedLinkBundle(String(url));
+}
+
+async function savedLinkBundle(url: string): Promise<SourceBundle | null> {
+  const found = savedLinkForUrl(await loadCorpus(LINK_KIND), url);
+  return found ? linkBundle({ id: `link-${found.id}` }) : null;
+}
+
+// A url no source and no saved link answers: say where else a saved link
+// might be found.
+function sourceNotFound(rawInput: ToolArgs, error: string) {
+  const input = canonicalSourceInput(rawInput);
+  if (!(input.url || input.permalink)) return { error };
+  return {
+    error: `${error} No archive source or saved link has this address, as saved or normalised (scheme, www, trailing slash, fragment and tracking parameters ignored).`,
+    code: 'not_found',
+    next: 'Call search_archive with source_kind link and words from the page title or its host to look for the saved link another way.'
+  };
 }
 
 // The source `input` names in one corpus: its record, chunks and links; the
@@ -3944,7 +3965,7 @@ const NEIGHBORHOOD_LINKS = 30;
 
 async function toolSourceNeighborhood(input: ToolArgs = {}, { scope }: ToolContext = {}) {
   const bundle = await findSourceBundle(input, { scope });
-  if (!bundle) return { error: 'Source not found in the active source scope.' };
+  if (!bundle) return sourceNotFound(input, 'Source not found in the active source scope.');
   if ('ambiguous' in bundle) return ambiguousSource(bundle);
   const allLinks = await linkRecords(scope);
   const incoming = allLinks.filter(

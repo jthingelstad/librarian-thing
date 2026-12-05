@@ -17,6 +17,7 @@ import {
   retrieve,
   SELECTABLE_SOURCE_KINDS
 } from '../dist/shared/retrieval.mjs';
+import { normalizeSavedUrl } from '../dist/shared/saved-link-url.mjs';
 import { sourceLabel } from '../dist/shared/source-identity.mjs';
 
 // No rerank call and no embeddings: the lexical leg alone ranks.
@@ -355,6 +356,69 @@ test('get_source reads a saved link by link-<id> or its page, in any scope', asy
   }
   const missing = await ARCHIVE_TOOLS.get_source({ id: 'link-000000000000' }, CTX);
   assert.ok(missing.error, 'an unknown saved link is not found');
+});
+
+// The saved page's own address finds its link, as Linking Things' links_get
+// finds it: exactly as saved first, then normalised (MCP 2.13.0).
+test('normalizeSavedUrl follows the Linking Things join rule', () => {
+  const cases = [
+    ['https://Example.ORG/kelp', 'example.org/kelp'],
+    ['http://www.example.org/kelp/', 'example.org/kelp'],
+    ['https://example.org/kelp//#top', 'example.org/kelp'],
+    ['https://example.org', 'example.org/'],
+    ['https://example.org/a%20b', 'example.org/a b'],
+    ['https://example.org/x?utm_source=feed&id=4&ref=hn&fbclid=z', 'example.org/x?id=4'],
+    ['https://example.org/x?Ref=hn&gclid=1&mc_cid=2&mc_eid=3&source=rss', 'example.org/x?Ref=hn'],
+    ['https://video.example.net/watch?v=kelp#t=30', 'video.example.net/watch?v=kelp'],
+    ['  https://example.org/kelp\n', 'example.org/kelp'],
+    ['https://[::1/x', 'https://[::1/x']
+  ];
+  for (const [url, normal] of cases) assert.equal(normalizeSavedUrl(url), normal, url);
+});
+
+test("get_source and source_neighborhood take a saved page's own address", async () => {
+  primeCorpusCachesForTests(fixtures());
+  for (const url of [
+    'https://example.org/kelp',
+    'http://www.example.org/kelp/',
+    'https://EXAMPLE.org/kelp#dive',
+    'https://example.org/kelp?utm_source=weekly&utm_medium=email'
+  ]) {
+    const read = await ARCHIVE_TOOLS.get_source({ id: url }, { scope: 'weekly_thing' });
+    assert.equal(read.source?.id, `link-${SHARED}`, url);
+  }
+  const video = await ARCHIVE_TOOLS.get_source({ id: 'https://video.example.net/watch?v=kelp' }, CTX);
+  assert.equal(video.source?.id, `link-${VIDEO}`);
+  const near = await ARCHIVE_TOOLS.source_neighborhood({ id: 'https://guide.example.com/kelp.pdf/' }, CTX);
+  assert.equal(near.source?.id, `link-${SAVED}`);
+  // A query that is not tracking is part of the address.
+  for (const tool of ['get_source', 'source_neighborhood']) {
+    const other = await ARCHIVE_TOOLS[tool]({ id: 'https://video.example.net/watch?v=other' }, CTX);
+    assert.equal(other.code, 'not_found', tool);
+    assert.match(other.error, /^Source not found/);
+    assert.match(other.next, /search_archive with source_kind link/);
+  }
+  // An unknown id keeps the ordinary answer.
+  const missing = await ARCHIVE_TOOLS.get_source({ id: 'link-000000000000' }, CTX);
+  assert.equal(missing.error, 'Source not found.');
+  assert.equal(missing.next, undefined);
+});
+
+test('of several saved links one address could mean, the exact one wins, else the oldest', async () => {
+  const twin = (id, url, saved) =>
+    savedLink({ id, title: `Twin ${id}`, host: 'twin.example.com', url, saved, note: 'Mine.', voice: 'jamie' });
+  const rows = [
+    ...LINK_ROWS,
+    twin('111111111111', 'https://twin.example.com/post/', '2015-01-02'),
+    twin('222222222222', 'http://www.twin.example.com/post', '2011-05-06'),
+    twin('333333333333', 'https://twin.example.com/post?utm_campaign=x', '2011-05-06')
+  ];
+  primeCorpusCachesForTests(fixtures({ rows }));
+  const read = async (id) => (await ARCHIVE_TOOLS.get_source({ id }, CTX)).source?.id;
+  assert.equal(await read('https://twin.example.com/post/'), 'link-111111111111');
+  assert.equal(await read('https://twin.example.com/post?utm_campaign=x'), 'link-333333333333');
+  // Normalised only: the oldest saved, then the lower id on the same day.
+  assert.equal(await read('https://twin.example.com/post'), 'link-222222222222');
 });
 
 test("a saved link's note stays whole when its title carries an emoji: offsets count code points", async () => {
