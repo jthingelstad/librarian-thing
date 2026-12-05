@@ -55,7 +55,9 @@ function savedLink({
   ].join('\n');
   const text = note ? `${head}\n\n${note}` : head;
   const spans = [{ voice: 'link', start: 0, end: head.length + (note ? 2 : 0) }];
-  if (note) spans.push({ voice: voice === 'excerpt' ? 'quoted' : 'jamie', start: head.length + 2, end: text.length });
+  // An agent's note (Linking Things' _agent tag) sits in its own span voice.
+  const noteSpan = voice === 'excerpt' ? 'quoted' : voice === 'agent' ? 'agent' : 'jamie';
+  if (note) spans.push({ voice: noteSpan, start: head.length + 2, end: text.length });
   return {
     id: `link:${id}:h${id.slice(0, 4)}`,
     link_id: id,
@@ -301,6 +303,67 @@ test("voice jamie keeps a saved link's own note and drops an excerpt", async () 
   assert.match(found[0].text, /^I want to dive the kelpforest/);
   const quoted = await retrieve('kelpforest', 30, { scope: 'all', sourceKinds: ['link'], voice: 'quoted' });
   assert.deepEqual(ids(quoted), [LINK_ROWS[1].id]);
+});
+
+// A note an agent wrote for Jamie's reading queue (tag _agent, note_voice
+// agent) is never Jamie's: no voice jamie path returns it, and corpus_stats
+// counts it under agent.
+const AGENT = '0a0a0a0a0a0a';
+const AGENT_ROW = savedLink({
+  id: AGENT,
+  title: 'Kelpforest restoration report',
+  host: 'report.example.com',
+  url: 'https://report.example.com/kelp',
+  saved: '2025-06-01',
+  tags: ['ocean', '_agent'],
+  note: 'Summary for the queue: kelpforest restoration doubled the urchin harvest in two seasons.',
+  voice: 'agent'
+});
+
+test("voice jamie never returns an agent's note on a saved link", async () => {
+  primeCorpusCachesForTests(fixtures({ rows: [...LINK_ROWS, AGENT_ROW] }));
+  const all = await retrieve('kelpforest restoration urchin', 30, { scope: 'all', sourceKinds: ['link'] });
+  assert.ok(ids(all).includes(AGENT_ROW.id), 'unfiltered search still finds it');
+  for (const voice of ['jamie', 'quoted']) {
+    const found = await retrieve('kelpforest restoration urchin', 30, { scope: 'all', sourceKinds: ['link'], voice });
+    assert.ok(!ids(found).includes(AGENT_ROW.id), voice);
+  }
+  const search = await ARCHIVE_TOOLS.search_archive(
+    { query: 'kelpforest restoration urchin', source_kind: 'link', voice: 'jamie' },
+    CTX
+  );
+  assert.ok(!search.results.some((group) => group.id === `link-${AGENT}`), JSON.stringify(search).slice(0, 400));
+  const phrase = 'urchin harvest';
+  const quoted = await ARCHIVE_TOOLS.quote_search({ phrase, source_kind: 'link' }, CTX);
+  assert.deepEqual(
+    quoted.results.map((row) => row.id),
+    [`link-${AGENT}`]
+  );
+  const jamieQuotes = await ARCHIVE_TOOLS.quote_search({ phrase, source_kind: 'link', voice: 'jamie' }, CTX);
+  assert.deepEqual(jamieQuotes.results, []);
+  const evidence = await ARCHIVE_TOOLS.find_evidence(
+    { claim: 'kelpforest restoration doubled the urchin harvest', source_kind: 'link', voice: 'jamie' },
+    CTX
+  );
+  assert.ok(!JSON.stringify(evidence).includes(`link-${AGENT}`));
+  const unvoiced = await ARCHIVE_TOOLS.find_evidence(
+    { claim: 'kelpforest restoration doubled the urchin harvest', source_kind: 'link' },
+    CTX
+  );
+  const row = unvoiced.results[0].evidence.find((item) => item.id === `link-${AGENT}`);
+  assert.ok(row && !row.voices.includes('jamie') && row.voices.includes('agent'), JSON.stringify(row));
+  const lens = await ARCHIVE_TOOLS.archive_lens({ topic: 'urchin', source_kind: 'link', voice: 'jamie' }, CTX);
+  assert.ok(!Object.keys(lens.sources_by_id || {}).includes(`link-${AGENT}`));
+  const eras = await ARCHIVE_TOOLS.compare_eras(
+    { topic: 'urchin', source_kind: 'link', voice: 'jamie', year_a: [2010, 2013], year_b: [2024, 2026] },
+    CTX
+  );
+  assert.ok(!JSON.stringify(eras).includes(`link-${AGENT}`));
+  const source = await ARCHIVE_TOOLS.get_source({ id: `link-${AGENT}` }, CTX);
+  assert.equal(source.source.note_voice, 'agent');
+  const stats = await ARCHIVE_TOOLS.corpus_stats({ source_kind: 'link' }, CTX);
+  const voices = Object.fromEntries(stats.sources[0].counts_by_note_voice.map((item) => [item.note_voice, item.count]));
+  assert.deepEqual(voices, { agent: 1, excerpt: 1, jamie: 1, none: 1 });
 });
 
 test('search_archive and find_evidence read saved links only for source_kind link', async () => {
