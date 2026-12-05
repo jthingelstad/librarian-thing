@@ -211,6 +211,21 @@ class SavedLinkRuleTests(unittest.TestCase):
         self.assertEqual(note_voice('"Quoted words."\n\nMine.'), "mixed")
         self.assertEqual(note_voice("<blockquote>Quoted.</blockquote>"), "excerpt")
 
+    def test_an_agent_note_is_the_agents_whatever_its_form(self):
+        # Linking Things' voiceOf: "agent" is read from the _agent tag alone,
+        # never from the text, so a quoted or mixed-looking note is still the
+        # agent's; a tagged link with no note has no voice.
+        agent = ["reading", "_agent"]
+        self.assertEqual(note_voice("A summary for the queue.", agent), "agent")
+        self.assertEqual(note_voice("> Quoted by the agent.", agent), "agent")
+        self.assertEqual(note_voice("> Quoted.\n\nThen a summary.", agent), "agent")
+        self.assertEqual(note_voice('"Opening quote."', agent), "agent")
+        self.assertIsNone(note_voice("  ", agent))
+        self.assertEqual(note_voice("My own words.", ["agent", "reading"]), "jamie")
+        self.assertEqual(
+            note_spans("Summary.", "agent", 4), [{"voice": "agent", "start": 4, "end": 12}]
+        )
+
     def test_spans_cover_the_note_end_to_end(self):
         self.assertEqual(note_spans("", "jamie"), [])
         self.assertEqual(
@@ -499,6 +514,29 @@ class LinksCorpusTests(unittest.TestCase):
             self.assertEqual(spans[-1]["end"], len(chunk["text"]))
             for before, after in zip(spans, spans[1:]):
                 self.assertEqual(before["end"], after["start"])
+
+    def test_an_agent_written_note_is_never_jamies(self):
+        links = self.links.parent / "agent"
+        feed = _links_feed()
+        feed["links"].append(
+            _link(
+                "eeeeeeeeeeee",
+                "https://example.com/queued",
+                "2025-03-04T15:00:00Z",
+                note="> A line the agent pulled.\n\nWhy Jamie might read it.",
+                tags=["ai", "_agent"],
+            )
+        )
+        feed["count"] = 4
+        IMPORT.write_snapshot(IMPORT.normalize_links(feed), links / "links.json")
+        corpus = core.build_links_corpus(links_dir=links)
+        chunk = {c["link_id"]: c for c in corpus["chunks"]}["eeeeeeeeeeee"]
+        self.assertEqual(chunk["note_voice"], "agent")
+        self.assertEqual([s["voice"] for s in chunk["spans"]], ["link", "agent"])
+        self.assertNotIn("jamie", {s["voice"] for s in chunk["spans"]})
+        self.assertEqual(
+            corpus["note_voice_counts"], {"agent": 1, "excerpt": 1, "jamie": 1, "mixed": 1}
+        )
 
     def test_a_link_with_no_note_is_its_head_alone(self):
         links = self.links.parent / "bare"

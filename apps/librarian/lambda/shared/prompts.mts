@@ -153,7 +153,14 @@ export function promptFingerprint(): string {
 //        tracking parameters ignored; the oldest of several saved alike).
 //        An address no source or saved link has is not_found, pointing at
 //        search_archive with source_kind link (shared/saved-link-url.mts).
-export const MCP_SERVER_VERSION = '2.13.0';
+// 2.13.1 (2026-12-05): agent notes. A saved link's note_voice is agent
+//        when Linking Things tags the link _agent (its voiceOf): a summary
+//        an agent wrote for Jamie's reading queue. It read jamie before, so
+//        voice jamie could return an agent's words as Jamie's; the note now
+//        sits in an agent span no voice filter reads, and corpus_stats
+//        counts it under agent. Built into the links corpus, so it shows
+//        from the next links build.
+export const MCP_SERVER_VERSION = '2.13.1';
 
 export function serverVersion() {
   return `${MCP_SERVER_VERSION}+tools.${promptFingerprint()}`;

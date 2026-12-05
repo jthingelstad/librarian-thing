@@ -14,14 +14,15 @@ never recomputes it, so a URL is a saved link only when the snapshot says so.
 Two of Linking Things' own rules are ported here so the Librarian reads a
 link as the site does: the host (``hostOf``: the URL's lower-cased netloc
 after any ``user@``, less a leading ``www.``) and the voice of a note
-(``voiceOf``): a note from 2007 to 2016 is mostly the page's own words,
-which the bookmarklet saved, not Jamie's.
+(``voiceOf``): bare text is Jamie's, a ``>`` blockquote the page's own
+words, and a note on a link tagged ``_agent`` an agent's summary.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -37,6 +38,9 @@ _BLOCKQUOTE_RE = re.compile(r"<blockquote[^>]*>([\s\S]*?)</blockquote>", re.I)
 _BLOCKQUOTE_TAG_RE = re.compile(r"</?blockquote[^>]*>", re.I)
 _BLOCK_SPLIT_RE = re.compile(r"\n\s*\n")
 _OPENING_QUOTE_RE = re.compile(r"^[\"“‘«„]")
+# The tag the agent leaves on a bookmark whose note it wrote (Linking Things'
+# AGENT_TAG): the note is a summary written for Jamie's reading queue.
+AGENT_TAG = "_agent"
 
 
 def link_page_url(link_id: str) -> str:
@@ -83,16 +87,21 @@ def prepare_note(note: str) -> str:
     return _BLOCKQUOTE_TAG_RE.sub("\n\n", text).strip()
 
 
-def note_voice(note: str) -> str | None:
-    """Whose words a note is, as Linking Things labels it (its ``voiceOf``),
-    read from the note's form alone: ``excerpt`` (a ``>`` blockquote, the
-    page's own words), ``mixed`` (Jamie quoting something inside his own
-    words), ``jamie`` (bare text), or None for no note. There is no year
+def note_voice(note: str, tags: Iterable[str] = ()) -> str | None:
+    """Whose words a note is, as Linking Things labels it (its ``voiceOf``):
+    ``agent`` when the link carries the ``_agent`` tag (a summary an agent
+    wrote for Jamie's reading queue, read from the tag alone, never from the
+    text, so a quoted or mixed-looking agent note is still ``agent``); else
+    from the note's form: ``excerpt`` (a ``>`` blockquote, the page's own
+    words), ``mixed`` (Jamie quoting something inside his own words),
+    ``jamie`` (bare text). None for no note, tagged or not. There is no year
     rule: the page excerpts the bookmarklet saved as bare text before 2017
     were quoted at the source on 2026-10-24."""
     text = prepare_note(note)
     if not text:
         return None
+    if AGENT_TAG in tags:
+        return "agent"
     blocks = [block for block in _BLOCK_SPLIT_RE.split(text) if block.strip()]
     quoted = [block for block in blocks if block.lstrip().startswith(">")]
     if len(quoted) == len(blocks):
@@ -106,15 +115,17 @@ def note_voice(note: str) -> str | None:
 
 def note_spans(text: str, voice: str | None, offset: int = 0) -> list[dict[str, Any]]:
     """Voice spans over a prepared note placed at ``offset``: an excerpt is
-    quoted whole, Jamie's note is his whole, and a mixed note quotes its
-    quotation (its ``>`` lines, or with none its opening block) and keeps
-    the rest as Jamie's. Covers the note end to end."""
+    quoted whole, an agent's note is ``agent`` whole (no voice filter reads
+    it: it is neither Jamie's words nor a passage he quoted), Jamie's note is
+    his whole, and a mixed note quotes its quotation (its ``>`` lines, or
+    with none its opening block) and keeps the rest as Jamie's. Covers the
+    note end to end."""
     if not text:
         return []
     if voice != "mixed":
         return [
             {
-                "voice": "quoted" if voice == "excerpt" else "jamie",
+                "voice": {"excerpt": "quoted", "agent": "agent"}.get(voice or "", "jamie"),
                 "start": offset,
                 "end": offset + len(text),
             }

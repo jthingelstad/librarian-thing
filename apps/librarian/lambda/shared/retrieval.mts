@@ -110,7 +110,8 @@ export interface RetrievalFilters {
 
 // Whose words a stretch of chunk text is. Corpus chunks carry
 // spans [{voice, start, end}] partitioning their text: blockquotes are
-// quoted, headline link titles are link, the rest is Jamie. A chunk from a
+// quoted, headline link titles are link, a saved link's agent-written note
+// is agent (no filter value reads it), the rest is Jamie. A chunk from a
 // corpus built before spans existed is all Jamie.
 export const VOICES = ['jamie', 'quoted', 'link'] as const;
 // A voice-filtered chunk with less than this much of the voice left is a
