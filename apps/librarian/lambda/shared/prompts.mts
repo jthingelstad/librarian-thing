@@ -146,7 +146,14 @@ export function promptFingerprint(): string {
 //        to 0.94 for the leg alone, 0.91 to 0.92 reranked; more answers
 //        reach the reranker (84% to 88% on the meaning set). The TF-IDF scan
 //        stays as the logged fallback. No tool, argument or field changes.
-export const MCP_SERVER_VERSION = '2.12.0';
+// 2.13.0 (2026-12-05): a saved link by its page's address. get_source and
+//        source_neighborhood take the URL Jamie saved and answer with its
+//        link-<id>, matched as Linking Things' links_get matches it: as
+//        saved, then normalised (scheme, www, trailing slash, fragment and
+//        tracking parameters ignored; the oldest of several saved alike).
+//        An address no source or saved link has is not_found, pointing at
+//        search_archive with source_kind link (shared/saved-link-url.mts).
+export const MCP_SERVER_VERSION = '2.13.0';
 
 export function serverVersion() {
   return `${MCP_SERVER_VERSION}+tools.${promptFingerprint()}`;

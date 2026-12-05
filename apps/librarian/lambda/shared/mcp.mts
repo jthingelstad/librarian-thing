@@ -657,7 +657,7 @@ export function initializeResult(requestedVersion: unknown) {
       'year is shorthand for year_range [year, year]. When a result is cut, its truncated block says what',
       'was left out and how to get the rest.',
       'Sources have one id everywhere (wt-351, blog-<microblog id>, page-<page id>, ep-<n>, thing-<thing id>, doc-<name>, link-<id>); pass it back to get_source',
-      'or source_neighborhood. Cite each source as a markdown link to its url: [WT351](url) for a Weekly Thing',
+      "or source_neighborhood, which also take a saved page's own address for its link-<id>. Cite each source as a markdown link to its url: [WT351](url) for a Weekly Thing",
       'issue, the title for a blog post, page or episode. Pages (About, Lists, Collections, Open Loop) are undated:',
       'date-anchored tools leave them out, and updated is their last edit. A thing (thing-<id>; thing-index lists them all)',
       "is undated too: its status is Jamie's decision and its started/ended dates are the facts, so cite its page by title.",
