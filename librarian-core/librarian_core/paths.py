@@ -89,7 +89,10 @@ REFERENCE_CORPUS_PATH = DATA / "librarian" / "reference_corpus.json"
 # library's links/, and build_links_corpus in corpus.py turns them into the
 # links corpus: one passage per saved link, selectable as source_kind link.
 LINKS_SITE = "https://links.thingelstad.xyz"
-LINKS_URL = f"{LINKS_SITE}/links.json"
+# The collection in parts since 2026-12-05: an index that lists one part per
+# year (links.json's rows for that year). links.json itself is to become the
+# same index; the importer reads either shape.
+LINKS_URL = f"{LINKS_SITE}/years/links.json"
 LINK_ISSUES_URL = f"{LINKS_SITE}/issues.json"
 LINKS_DIR = DATA / "links"
 LINKS_PATH = LINKS_DIR / "links.json"

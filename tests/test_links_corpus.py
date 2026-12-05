@@ -9,6 +9,7 @@ Thing and blog builds give a link record whose URL is a saved link its
 the md5 of its URL as saved), taken as published and never recomputed.
 """
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -427,6 +428,76 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("links import failed: links.json has no links", stderr)
         self.assertFalse(out.exists())
+
+    def _parts_feed(self, feed: dict | None = None) -> Path:
+        """Linking Things' links in parts, as it publishes them since
+        2026-12-05: /years/links.json and /years/<yyyy>/links.json."""
+        feed = feed or _links_feed()
+        years = self.tmp / "parts" / "years"
+        by_year: dict[int, list] = {}
+        for link in feed["links"]:
+            by_year.setdefault(int(link["saved"][:4]), []).append(link)
+        entries = []
+        for year in sorted(by_year, reverse=True):
+            text = json.dumps(
+                {
+                    "version": 2,
+                    "site": SITE,
+                    "year": year,
+                    "count": len(by_year[year]),
+                    "links": by_year[year],
+                }
+            )
+            (years / str(year)).mkdir(parents=True, exist_ok=True)
+            (years / str(year) / "links.json").write_text(text, encoding="utf-8")
+            entries.append(
+                {
+                    "year": year,
+                    "url": f"{SITE}/years/{year}/links.json",
+                    "count": len(by_year[year]),
+                    "bytes": len(text.encode()),
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                }
+            )
+        index = {
+            "version": 2,
+            "site": SITE,
+            "generated": feed["generated"],
+            "count": len(feed["links"]),
+            "parts": entries,
+        }
+        (years / "links.json").write_text(json.dumps(index), encoding="utf-8")
+        return years / "links.json"
+
+    def test_the_parts_import_as_the_one_file_did(self):
+        links_source, issues_source = self._feeds()
+        whole, parted = self.tmp / "whole", self.tmp / "parted"
+        for source, out in ((links_source, whole), (self._parts_feed(), parted)):
+            code, _, stderr = self._run(
+                "--links-source",
+                str(source),
+                "--issues-source",
+                str(issues_source),
+                "--output-dir",
+                str(out),
+            )
+            self.assertEqual(code, 0, stderr)
+        self.assertEqual(
+            (parted / "links.json").read_text(encoding="utf-8"),
+            (whole / "links.json").read_text(encoding="utf-8"),
+        )
+
+    def test_a_part_that_is_not_what_the_index_says_is_refused(self):
+        index_path = self._parts_feed()
+        part = index_path.parent / "2018" / "links.json"
+        part.write_text(part.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "links part 2018 is not the sha256"):
+            IMPORT.fetch_links(str(index_path))
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        index["version"] = 3
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "version 3 is not 2"):
+            IMPORT.fetch_links(str(index_path))
 
     def test_issue_ids_naming_no_saved_link_are_counted(self):
         issues = _issues_feed()
