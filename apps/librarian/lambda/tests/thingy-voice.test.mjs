@@ -54,11 +54,15 @@ test('the chat prompt opens with his identity and names every source he knows', 
     'thingelstad.com blog',
     'Another Thing',
     "Things I've Built",
-    'Linking Things',
     'reference documents'
   ]) {
     assert.ok(thingyIdentity().includes(source), `identity names ${source}`);
   }
+  // The saved links are the MCP's, not Thingy's (Jamie, 2026-12-06): the
+  // chat prompt names Linking Things only to point readers there.
+  assert.doesNotMatch(thingyIdentity(), /Linking Things|saved/);
+  assert.doesNotMatch(system, /source_kind: "link"|link-<id>|saved_link|shared_in_issues/);
+  assert.match(system, /https:\/\/links\.thingelstad\.xyz\/search\//);
   assert.match(thingyIdentity(), /agent sidekick/);
   assert.match(thingyIdentity(), /he\/him/);
   assert.ok(thingyVoicePrompt().startsWith(thingyIdentity()));
