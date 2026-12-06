@@ -74,7 +74,7 @@ def upload_json_gzip(bucket: str, key: str, path, facts: dict[str, str] | None =
     fingerprint it was built from (the tree's export marker) as S3 metadata,
     so the next run can tell whether the library has moved on since. Beside
     it goes the corpus fact (pipeline/deploy/corpus_fact.py): the newest item
-    the artifact holds and its count, so the sync page can say whether an
+    the artifact holds and its count, so a reader can say whether an
     issue has reached the Librarian from a HEAD. ``facts`` is that fact;
     left out, the one ``write_staged`` wrote beside the file is used.
     """

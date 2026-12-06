@@ -83,25 +83,15 @@ CI in `.github/workflows/deploy.yml` exports the library to `data/` and builds a
    memory at `--stage` time and writes it beside the staged file as
    `<name>.fact.json` (`.candidate/corpus.fact.json`), and `--upload-staged`
    reads it back, since the staged file is too big to parse again. A direct
-   upload passes it inline. The sync page (sync.thingelstad.xyz) HEADs the
-   objects to say whether an issue has reached the Librarian, and compares
-   `/health`'s `corpus_versions` (the `NativeCorpusVersions` parameter
+   upload passes it inline. A reader HEADs the objects to say whether an
+   issue has reached the Librarian (Sync did, until it was retired on
+   2026-12-05), and compares `/health`'s `corpus_versions` (the `NativeCorpusVersions` parameter
    `native_release.prepare` sets from the same HEADs that make
    `NativeBuildId`) with the objects' current versions to say whether Thingy
    serves it yet. A fact is ids, instants and counts, never a title: S3
    metadata is ASCII and small.
 
 Use `make librarian-corpora-upload` when code is unchanged and only the five S3 corpus artifacts (and the keyword index after them) need refresh.
-
-`sync_snapshot.py` reads public health and four corpus HEADs, never their
-bodies or runtime configuration. With `SYNC_THINGY_RECEIVED_BUS` set, CI
-captures a baseline before uploads and a second snapshot after a healthy
-native promotion. Thingy's pinned reusable workflow compares them; missing
-or mismatched versions cannot become an arrival. Both receipt lanes remain
-off until their scoped grant and the administrator-owned deploy boundary
-are reviewed (`iam/README.md`). The public files carry only ids, times
-and titles; reference documents and reader tables never enter these
-receipts.
 
 ## Secrets
 

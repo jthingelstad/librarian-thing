@@ -362,44 +362,21 @@ def simulate(session: boto3.Session) -> None:
             False,
             {},
         ),
-        # Arrival receipts: one PutEvents call carries a batch, so every
-        # entry's source and type must be on the list, and a call naming none
-        # is refused (ForAllValues alone would allow it).
+        # The arrival receipts went with Sync (2026-12-05): the deploy role
+        # puts nothing on the publishing bus or any other.
         (
             "deploy",
             "events:PutEvents",
             PUBLISHING_BUS,
-            True,
+            False,
             {"events:source": ["librarian"], "events:detail-type": ["received"]},
         ),
         (
             "deploy",
             "events:PutEvents",
             PUBLISHING_BUS,
-            True,
-            {"events:source": ["thingy", "librarian"], "events:detail-type": ["ping", "received"]},
-        ),
-        (
-            "deploy",
-            "events:PutEvents",
-            PUBLISHING_BUS,
             False,
-            {"events:source": ["librarian", "wt-builder"], "events:detail-type": ["received"]},
-        ),
-        (
-            "deploy",
-            "events:PutEvents",
-            PUBLISHING_BUS,
-            False,
-            {"events:source": ["librarian"], "events:detail-type": ["published"]},
-        ),
-        ("deploy", "events:PutEvents", PUBLISHING_BUS, False, {}),
-        (
-            "deploy",
-            "events:PutEvents",
-            f"arn:aws:events:us-east-1:{ACCOUNT}:event-bus/default",
-            False,
-            {"events:source": ["librarian"], "events:detail-type": ["received"]},
+            {"events:source": ["thingy"], "events:detail-type": ["ping"]},
         ),
         # The stack keeps librarian.thingelstad.com (imported 2026-11-02): it can
         # update that one distribution and its access log, never make or delete

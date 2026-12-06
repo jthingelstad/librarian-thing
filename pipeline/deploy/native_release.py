@@ -76,7 +76,7 @@ def prepare(s3, outputs, pins, build_dir: Path, root: Path, zip_build) -> list[d
     hashes.extend(versions.values())
     settings["NativeBuildId"] = hashlib.sha256("\n".join(hashes).encode()).hexdigest()
     # The same versions in the clear, so /health can say which corpus
-    # objects this build was deployed against (the sync page compares them
+    # objects this build was deployed against (a reader compares them
     # with the objects' current versions: equal means Thingy serves the
     # newest corpus, different means the redeploy after an upload is still
     # to come).
