@@ -99,6 +99,27 @@ test('malformed arguments are refused before the tool runs, as invalid_arguments
   assert.match(parsed.error, /bogus/);
 });
 
+test('an error result is held to the budget too, keeping its code', async () => {
+  const longKey = 'k'.repeat(6000);
+  const { payload } = await handleToolsV1(
+    {
+      action: 'call',
+      name: 'search_archive',
+      arguments: { query: 'kubb', [longKey]: 1 },
+      caller,
+      render: { max_chars: TOOLS_V1_MIN_CHARS, server_version: '1.0.0' }
+    },
+    never
+  );
+  assert.equal(payload.outcome, 'invalid_arguments');
+  assert.equal(payload.truncated, true);
+  assert.ok(payload.text.length <= TOOLS_V1_MIN_CHARS);
+  const parsed = JSON.parse(payload.text);
+  assert.equal(parsed.code, 'bad_request');
+  assert.equal(parsed.server_version, '1.0.0');
+  assert.deepEqual(parsed.truncated, { max_chars: TOOLS_V1_MIN_CHARS, clipped: ['error'] });
+});
+
 test('a tool error and a thrown tool keep their codes', async () => {
   const errored = await handleToolsV1(
     { action: 'call', name: 'get_source', arguments: { id: 'wt-99999' }, caller },

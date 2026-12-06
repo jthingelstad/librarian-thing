@@ -543,6 +543,25 @@ function absoluteUrls(value: unknown, key = ''): unknown {
 // next step; anything else is stamped with server_version, its urls made
 // absolute, and fitted under the cap. structured is the same result as an
 // object, for MCP's structuredContent; error results carry none.
+// An error is held to the budget too: its message can echo what the caller
+// sent (an undeclared argument's name), so a long one is clipped, keeping the
+// code and the next step, and the result says it was cut.
+function fitErrorToCap(errorRecord: JsonRecord, max: number) {
+  let text = JSON.stringify(errorRecord);
+  if (text.length <= max) return { text, truncated: false, isError: true };
+  const message = String(errorRecord.error || '');
+  const marker = { max_chars: max, clipped: ['error'] };
+  const room = max - JSON.stringify({ ...errorRecord, error: '', truncated: marker }).length - 1;
+  const trimmed: JsonRecord = { ...errorRecord, error: `${message.slice(0, Math.max(0, room))}…`, truncated: marker };
+  text = JSON.stringify(trimmed);
+  if (text.length > max) {
+    // The other fields alone overrun a very small budget: keep the code.
+    const { code, server_version } = errorRecord;
+    text = JSON.stringify({ error: message.slice(0, 200), code, server_version, truncated: marker }).slice(0, max);
+  }
+  return { text, truncated: true, isError: true };
+}
+
 // tools/v1 callers (the thingelstad.com MCP) render under their own budget
 // and stamp their own version: the result is theirs to serve. Every other
 // door takes the defaults.
@@ -563,8 +582,7 @@ export function renderToolCallResult(
       ? (absoluteUrls(invoked) as JsonRecord)
       : { result: invoked ?? null };
   if (typeof record.error === 'string' && record.error) {
-    const text = JSON.stringify({ ...toolErrorRecord(record), server_version: version });
-    return { text, truncated: false, isError: true };
+    return fitErrorToCap({ ...toolErrorRecord(record), server_version: version }, maxChars);
   }
   const { text, truncated, tooLarge } = fitToCap(
     { ...record, server_version: version },

@@ -151,7 +151,13 @@ export async function toolsV1Call(body: JsonRecord, invoke: ToolsV1Invoke): Prom
     const refused = invalidArgumentsResult(name, problems, options);
     return {
       statusCode: 200,
-      payload: { outcome: 'invalid_arguments', is_error: true, truncated: false, text: refused.text, ...base },
+      payload: {
+        outcome: 'invalid_arguments',
+        is_error: true,
+        truncated: refused.truncated,
+        text: refused.text,
+        ...base
+      },
       log: { ...callerLog, outcome: 'invalid_arguments' }
     };
   }
@@ -176,7 +182,7 @@ export async function toolsV1Call(body: JsonRecord, invoke: ToolsV1Invoke): Prom
     const failed = toolFailureResult(name, error, options);
     return {
       statusCode: 200,
-      payload: { outcome: 'failed', is_error: true, truncated: false, text: failed.text, ...base },
+      payload: { outcome: 'failed', is_error: true, truncated: failed.truncated, text: failed.text, ...base },
       log: {
         ...callerLog,
         outcome: 'failed',
