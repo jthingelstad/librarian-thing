@@ -52,7 +52,8 @@ import {
   tokenize,
   voicedText,
   localDay,
-  voiceList
+  voiceList,
+  authoredAlt
 } from './retrieval.mjs';
 import {
   WEEKLY_BASE_URL,
@@ -62,7 +63,7 @@ import {
   hasBlogIdentity,
   sourceLabel
 } from './source-identity.mjs';
-import type { Corpus, CorpusChunk } from './retrieval.mjs';
+import type { Corpus, CorpusChunk, ReferenceBase } from './retrieval.mjs';
 import { savedLinkForUrl } from './saved-link-url.mjs';
 import { normalizeScope, scopeKinds } from './scope.mjs';
 
@@ -107,7 +108,7 @@ export const TOOL_LIMITS: Record<string, { min: number; max: number; default: nu
   search_archive: { min: 1, max: 12, default: 8 },
   list_content: { min: 1, max: 120, default: 40 },
   find_links: { min: 1, max: 50, default: 20 },
-  corpus_stats: { min: 3, max: 40, default: 12 },
+  corpus_stats: { min: 3, max: 40, default: 6 },
   latest_content: { min: 1, max: 30, default: 10 },
   quote_search: { min: 1, max: 50, default: 20 },
   archive_lens: { min: 1, max: 40, default: 18 },
@@ -405,9 +406,22 @@ export function collectToolCitations(toolResults: ToolResult[] = []) {
   const aggregateSources: ArchiveRecord[] = [];
   for (const result of toolResults || []) {
     if (!result || result.error) continue;
-    for (const entry of Array.isArray(result.results) ? result.results : []) {
+    // A source_kind search keeps the reference base apart, in reference
+    // (MCP 2.15.0); its passages are citations like the rest.
+    const reference = (result as Record<string, unknown>).reference;
+    const entries = [
+      ...(Array.isArray(result.results) ? result.results : []),
+      ...(Array.isArray(reference) ? reference : [])
+    ];
+    for (const entry of entries) {
       if (!entry || typeof entry !== 'object') continue;
-      const { passages, evidence, claim, ...group } = entry as ArchiveRecord & Record<string, unknown>;
+      const {
+        passages,
+        evidence,
+        reference: claimReference,
+        claim,
+        ...group
+      } = entry as ArchiveRecord & Record<string, unknown>;
       if (Array.isArray(passages)) {
         // search_archive groups passages under their source; each passage
         // is its own section-level citation.
@@ -416,7 +430,10 @@ export function collectToolCitations(toolResults: ToolResult[] = []) {
         }
       } else if (typeof claim === 'string' && Array.isArray(evidence)) {
         // find_evidence: one entry per claim, its passages under evidence.
-        sources.push(...evidence.filter((item): item is ArchiveRecord => Boolean(item) && typeof item === 'object'));
+        const passagesForClaim = [...evidence, ...(Array.isArray(claimReference) ? claimReference : [])];
+        sources.push(
+          ...passagesForClaim.filter((item): item is ArchiveRecord => Boolean(item) && typeof item === 'object')
+        );
       } else {
         sources.push(entry as ArchiveRecord);
       }
@@ -1146,29 +1163,52 @@ async function searchFilterProblem(input: ToolArgs) {
   return { topics: resolvedTopics };
 }
 
+// Where a search's reference base goes (MCP 2.15.0, the 2026-12-06 review:
+// source_kind link returned the FAQ and the about pages first, and
+// source_kind blog gave two of three places to them). No source_kind: it
+// competes for the page as before. link: left out, saved links alone.
+// weekly_thing, blog or podcast: results holds that source alone, and the
+// reference passages that would have made the page follow in reference.
+function referenceBaseFor(sourceKind: string): ReferenceBase {
+  if (!sourceKind) return 'join';
+  return sourceKind === LINK_KIND ? 'leave' : 'apart';
+}
+
+function splitReference(hits: ArchiveRecord[], base: ReferenceBase) {
+  if (base !== 'apart') return { own: hits, reference: [] as ArchiveRecord[] };
+  return { own: hits.filter((hit) => !isReferenceRow(hit)), reference: hits.filter(isReferenceRow) };
+}
+
 async function toolSearchArchive(input: ToolArgs = {}, { scope }: ToolContext = {}) {
   const query = String(input.query || '').trim();
   if (!query) return { results: [] };
   const checked = await searchFilterProblem(input);
   if ('error' in checked) return checked;
   const limit = toolLimit('search_archive', input);
-  const results = await retrieve(query, limit, {
-    yearRange: input.year_range,
-    section: input.section,
-    sectionFamily: input.section_family,
-    contentKind: input.content_kind,
-    voice: input.voice,
-    topic: checked.topics || input.topic,
-    category: input.category,
-    sourceKinds: normalizeSourceKind(input.source_kind || '') || undefined,
-    scope
-  });
-  const records = await recordsByKey(
-    normalizeSourceKind(input.source_kind || '') === LINK_KIND ? [LINK_KIND] : scopeKinds(scope)
+  const sourceKind = normalizeSourceKind(input.source_kind || '');
+  const referenceBase = referenceBaseFor(sourceKind);
+  const hits = await retrieve(
+    query,
+    limit,
+    {
+      yearRange: input.year_range,
+      section: input.section,
+      sectionFamily: input.section_family,
+      contentKind: input.content_kind,
+      voice: input.voice,
+      topic: checked.topics || input.topic,
+      category: input.category,
+      sourceKinds: sourceKind || undefined,
+      scope
+    },
+    { referenceBase }
   );
+  const records = await recordsByKey(sourceKind === LINK_KIND ? [LINK_KIND] : scopeKinds(scope));
+  const { own, reference } = splitReference(hits as ArchiveRecord[], referenceBase);
   return {
     query,
-    results: groupPassagesBySource(results as ArchiveRecord[], records, query),
+    results: groupPassagesBySource(own, records, query),
+    ...(reference.length ? { reference: groupPassagesBySource(reference, records, query) } : {}),
     note: SEARCH_RANKED_NOTE
   };
 }
@@ -2235,6 +2275,31 @@ function compactLink(link: ArchiveRecord): ArchiveRecord {
   };
 }
 
+// A link out of the source source_neighborhood is about: the source is
+// already its source, so the link keeps only where it sits in it and where
+// it goes (MCP 2.15.0, the 2026-12-06 review: each of blog-1802746's three
+// outgoing links repeated its id, subject, url and date).
+const SOURCE_FIELDS_OF_LINK = [
+  'id',
+  'source_kind',
+  'corpus_kind',
+  'issue_number',
+  'microblog_id',
+  'page_id',
+  'episode_number',
+  'show',
+  'subject',
+  'publish_date',
+  'url'
+] as const;
+
+function outgoingLink(link: ArchiveRecord): ArchiveRecord {
+  const compact = compactLink(link) as Record<string, unknown>;
+  for (const field of SOURCE_FIELDS_OF_LINK) delete compact[field];
+  if (compact.context === compact.link_text) delete compact.context;
+  return compact as ArchiveRecord;
+}
+
 // A continuation chunk opens with the tail of the chunk before it (the
 // corpus build's overlap, copied verbatim - librarian_core _overlap_tail).
 // Reassembled text drops that lead-in so a passage is not read twice: the
@@ -2653,23 +2718,20 @@ function domainCountsByYear(links: ArchiveRecord[]) {
   return new Map([...byYear.entries()].map(([year, yearLinks]) => [year, aggregateLinkDomains(yearLinks)]));
 }
 
-function boundedStatsRecord(
-  record: ArchiveRecord | undefined,
-  limit: number,
-  omitted: Record<string, number>,
-  at: string
-) {
+// The oldest and newest source (and the blog's newest_also_in_issues) as a
+// pointer: what it is and when, with the id get_source opens. The whole
+// record (key points, audio chapters, domains) was 1,500 characters each,
+// a third of corpus_stats at limit 3 (MCP 2.15.0, the 2026-12-06 review).
+function statsPointer(record: ArchiveRecord | undefined) {
   if (!record) return null;
-  const domains = record.domains || [];
-  const topics = record.topics || [];
-  omitted[`sources[].${at}.domains`] = (omitted[`sources[].${at}.domains`] || 0) + Math.max(0, domains.length - limit);
-  omitted[`sources[].${at}.topics`] = (omitted[`sources[].${at}.topics`] || 0) + Math.max(0, topics.length - limit);
   return {
     id: lensSourceId(record),
-    ...record,
+    source_kind: record.source_kind,
+    ...(record.issue_number != null ? { issue_number: record.issue_number } : {}),
+    subject: record.subject,
+    publish_date: record.publish_date,
     date: sourceDate(record),
-    domains: domains.slice(0, limit),
-    topics: topics.slice(0, limit)
+    url: record.url ? absoluteSourceUrl(record.url) : record.url
   };
 }
 
@@ -2761,8 +2823,8 @@ async function toolCorpusStats(input: ToolArgs = {}, { scope, profile }: ToolCon
             link_count_total: Number(corpus.link_count || 0) || undefined
           }
         : {}),
-      oldest: boundedStatsRecord(byFilterDay[byFilterDay.length - 1], listLimit, omitted, 'oldest'),
-      newest: boundedStatsRecord(byFilterDay[0], listLimit, omitted, 'newest'),
+      oldest: statsPointer(byFilterDay[byFilterDay.length - 1]),
+      newest: statsPointer(byFilterDay[0]),
       counts_by_year: countsByYear,
       year_count_summary: yearCountSummary(countsByYear),
       yearly_signals: yearlyContentSignals(records, {
@@ -2832,7 +2894,9 @@ async function toolCorpusStats(input: ToolArgs = {}, { scope, profile }: ToolCon
       // Pages are undated, so a year_range never holds one.
       if (!rangeActive && corpus.page_count) stats.page_count = corpus.page_count;
       stats.posts_with_also_in_issues_count = withIssueRefs.length;
-      stats.newest_also_in_issues = withIssueRefs[0] || null;
+      stats.newest_also_in_issues = withIssueRefs[0]
+        ? { ...statsPointer(withIssueRefs[0]), also_in_issues: issueList(withIssueRefs[0].also_in_issues) }
+        : null;
       // The posts an issue links without reprinting (Jamie, 2026-10-01).
       const linkedPosts = records.filter((record) => issueList(record.linked_from_issues).length);
       stats.posts_with_linked_from_issues_count = linkedPosts.length;
@@ -2855,7 +2919,11 @@ async function toolCorpusStats(input: ToolArgs = {}, { scope, profile }: ToolCon
   // search consults it whatever the scope, so it is listed whatever the
   // scope; a source_kind or a year_range asks about the dated corpora.
   if (!requestedSource && !statsStartYear && !statsEndYear) {
-    const reference = referenceStats(await loadCorpus('reference'));
+    const reference = referenceStats(await loadCorpus('reference'), listLimit, omitted);
+    if (omitted['sources[].documents'])
+      hints.push(
+        `documents names ${listLimit} of the ${Number(reference?.document_count)} documents about Jamie; raise limit for more, or search_archive finds them by subject.`
+      );
     if (reference) sources.push(reference);
     // The saved links, named and not counted: counting them loads the
     // links corpus, which only a call naming source_kind link does. Thingy
@@ -2885,8 +2953,8 @@ async function toolCorpusStats(input: ToolArgs = {}, { scope, profile }: ToolCon
           omitted['sources[].top_domains']
             ? `top_domains holds the ${listLimit} most linked (domain_count says of how many); raise limit (max 40), or page through them all with top_references.`
             : '',
-          omitted['sources[].oldest.domains'] || omitted['sources[].newest.domains']
-            ? `oldest and newest list the first ${listLimit} domains each links to; find_links with that id lists every link.`
+          omitted['sources[].top_hosts']
+            ? `top_hosts holds the ${listLimit} hosts saved most (host_count says of how many); raise limit (max 40) for more.`
             : '',
           ...hints
         ]
@@ -2962,7 +3030,7 @@ function linksStats(
 // FAQ, a thing, a document) and passages by kind, with no years. None when
 // no reference corpus is loaded (an older Weekly Thing and blog corpus
 // still count those rows themselves).
-function referenceStats(reference: Corpus) {
+function referenceStats(reference: Corpus, listLimit: number, omitted: Record<string, number>) {
   const rows = (reference.chunks || []) as ArchiveRecord[];
   if (!rows.length) return null;
   const sourcesByKind = new Map<string, Set<string>>();
@@ -2979,6 +3047,8 @@ function referenceStats(reference: Corpus) {
   const documents = new Map<string, ArchiveRecord>();
   for (const row of rows)
     if (isDocument(row) && !documents.has(String(row.doc_id))) documents.set(String(row.doc_id), row);
+  if (documents.size > listLimit)
+    omitted['sources[].documents'] = (omitted['sources[].documents'] || 0) + documents.size - listLimit;
   return {
     source_kind: 'reference',
     always_searched: true,
@@ -2987,11 +3057,12 @@ function referenceStats(reference: Corpus) {
     chunk_count: rows.length,
     counts_by_kind: sortedCountList(itemCounts, 'kind'),
     chunk_counts_by_kind: sortedCountList(chunksByKind, 'kind'),
-    documents: [...documents.values()].map((row) => ({
+    // The first limit documents, with where each came from; get_source
+    // opens one by id (its url and updated with it).
+    document_count: documents.size,
+    documents: [...documents.values()].slice(0, listLimit).map((row) => ({
       id: lensSourceId(row),
       title: row.subject,
-      url: row.url ? absoluteSourceUrl(row.url) : undefined,
-      updated: row.updated,
       document_source: row.document_source ?? undefined,
       document_date: row.document_date ?? undefined
     }))
@@ -3600,10 +3671,6 @@ const UNCAPPED_LIST_KEYS = new Set([
   'top_domains',
   'also_in_issue_counts'
 ]);
-// corpus_stats' oldest and newest domains are bounded by limit too
-// (boundedStatsRecord counts the rest); the depth cap had held them at 6
-// for every limit from 10 to 40 while limit 9 showed 9 (QA2 F7).
-const UNCAPPED_LIST_PATHS = new Set(['sources[].oldest.domains', 'sources[].newest.domains']);
 // Id lists are a few bytes an entry and bounded by limit; an {omitted}
 // marker inside one broke "every entry is an id".
 const ID_LIST_KEYS = new Set(['results', 'timeline', 'latest_sources', 'sample_sources']);
@@ -3644,7 +3711,6 @@ function compactLensLevel<T>(
     const itemPath = `${path}[]`;
     const each = (item: unknown) => compactLensLevel(item, depth + 1, scale, omitted, '', itemPath);
     if (UNCAPPED_LIST_KEYS.has(parentKey)) return value;
-    if (UNCAPPED_LIST_PATHS.has(path)) return value.map(each) as unknown as T;
     if (ID_LIST_KEYS.has(parentKey) && value.every((item) => typeof item === 'string')) return value;
     // Never truncate short arrays: cutting 3 match_reasons or 5 domains
     // saves nothing while the budget belongs on repeated large objects.
@@ -3811,25 +3877,27 @@ async function toolArchiveLens(input: ToolArgs = {}, { scope }: ToolContext = {}
     counts.set(domain, (counts.get(domain) || 0) + 1);
     linkDomains.set(id, counts);
   }
+  const lens = buildArchiveLens({
+    topic,
+    aliases,
+    matchMode: normalizeMatchMode(input.match_mode),
+    caseSensitive: input.case_sensitive === true,
+    operation: input.operation,
+    records,
+    chunks,
+    yearRange: input.year_range,
+    limit: toolLimit('archive_lens', input),
+    offset: toolOffset(input),
+    linkDomains
+  });
   const payload = compactLensPayload(
     {
       scope: effectiveScope(scope, requestedSource),
       source_kind: requestedSource || null,
       ...(aliases.length ? { aliases_checked: [topic, ...aliases] } : {}),
-      top_domains_measure: linkMeasure(requestedSource),
-      ...buildArchiveLens({
-        topic,
-        aliases,
-        matchMode: normalizeMatchMode(input.match_mode),
-        caseSensitive: input.case_sensitive === true,
-        operation: input.operation,
-        records,
-        chunks,
-        yearRange: input.year_range,
-        limit: toolLimit('archive_lens', input),
-        offset: toolOffset(input),
-        linkDomains
-      })
+      // first_last sends no years, so no top_domains to measure.
+      ...(lens.operation === 'first_last' ? {} : { top_domains_measure: linkMeasure(requestedSource) }),
+      ...lens
     },
     { params: ['year_range', 'source_kind'] }
   );
@@ -3889,20 +3957,25 @@ function targetMatchesSource(link: ArchiveRecord, record: ArchiveRecord) {
   return false;
 }
 
-// What "related" means (QA3 Q20): two sources are related when they share
-// at least RELATED_MIN_TERMS distinctive terms. A term is a word of five or
-// more letters from the title and the opening 3,000 characters (no
-// stopword, no number), or a domain the source linked as a pick; it is
-// distinctive when fewer than RELATED_TERM_CEILING of the sources in scope
-// use it, a ceiling never below RELATED_TERM_FLOOR sources (2% of the 351
-// issues alone is 7, which left wt-200 no related issue at all). One
-// shared 5+-letter word used to be enough, and a source of another kind
-// scored 2 for nothing: related_count ran 7,500 to 10,900 for most sources
-// (site-members 10,920: every source in the archive), so the count said
-// nothing about the list.
+// What "related" means (QA3 Q20, review 2026-12-06): two sources are
+// related when they share distinctive terms whose rarity adds up. A term is
+// a word of five or more letters from the title and the opening 3,000
+// characters (no stopword, no number), or a domain the source linked as a
+// pick; it is distinctive when fewer than RELATED_TERM_CEILING of the
+// sources in scope use it, a ceiling never below RELATED_TERM_FLOOR sources
+// (2% of the 351 issues alone is 7, which left wt-200 no related issue at
+// all). Each shared term weighs ln(sources / sources using it) / ln(sources),
+// so a term only the two share weighs nearly 1 whatever the scope, and a pick
+// weighs twice that. A source is related when it shares RELATED_MIN_TERMS
+// or more of them weighing RELATED_MIN_SCORE or more. Counting terms alone
+// left blog-1802746 676 related sources and wt-351 1,070 (a third of the
+// prose archive), so the count said nothing; by weight they are 81
+// and 328, the top of each list is the same (wt-267 for blog-1802746), and
+// Hildene still sits beside the Vermont trip's Day 7 log (eval).
 const RELATED_MIN_TERMS = 3;
 const RELATED_TERM_CEILING = 0.02;
 const RELATED_TERM_FLOOR = 20;
+const RELATED_MIN_SCORE = 3.5;
 
 interface RelatedTerms {
   words: Set<string>;
@@ -3952,27 +4025,44 @@ async function relatedIndex(kind: string, corpus: Corpus) {
   return index;
 }
 
-/** The base source's distinctive terms against every source in scope. */
-function distinctiveTerms(base: RelatedTerms, indexes: RelatedIndex[]) {
-  const sources = indexes.reduce((sum, index) => sum + index.sources, 0);
-  const ceiling = Math.max(sources * RELATED_TERM_CEILING, RELATED_TERM_FLOOR);
-  const usedBy = (term: string, field: 'wordSources' | 'domainSources') =>
-    indexes.reduce((sum, index) => sum + (index[field].get(term) || 0), 0);
-  return {
-    words: new Set([...base.words].filter((word) => usedBy(word, 'wordSources') < ceiling)),
-    domains: new Set([...base.domains].filter((domain) => usedBy(domain, 'domainSources') < ceiling))
-  };
+interface DistinctiveTerms {
+  words: Map<string, number>;
+  domains: Map<string, number>;
 }
 
-function scoreRelatedSource(base: RelatedTerms, baseKind: unknown, candidate: ArchiveRecord, terms: RelatedTerms) {
-  let words = 0;
-  let domains = 0;
-  for (const word of terms.words) if (base.words.has(word)) words += 1;
-  for (const domain of terms.domains) if (base.domains.has(domain)) domains += 1;
-  if (words + domains < RELATED_MIN_TERMS) return null;
-  // The rank: a shared pick outweighs a shared word, and another kind of
-  // source (a post beside an issue) is worth a little more.
-  return domains * 4 + words + (candidate.source_kind !== baseKind ? 2 : 0);
+/** The base source's distinctive terms, each with its rarity weight, against every source in scope. */
+function distinctiveTerms(base: RelatedTerms, indexes: RelatedIndex[]): DistinctiveTerms {
+  const sources = indexes.reduce((sum, index) => sum + index.sources, 0);
+  const ceiling = Math.max(sources * RELATED_TERM_CEILING, RELATED_TERM_FLOOR);
+  const scale = Math.log(Math.max(sources, 2));
+  const weighted = (terms: Set<string>, field: 'wordSources' | 'domainSources', factor: number) => {
+    const out = new Map<string, number>();
+    for (const term of terms) {
+      const used = indexes.reduce((sum, index) => sum + (index[field].get(term) || 0), 0);
+      if (used < ceiling) out.set(term, (factor * Math.log(sources / Math.max(used, 1))) / scale);
+    }
+    return out;
+  };
+  return { words: weighted(base.words, 'wordSources', 1), domains: weighted(base.domains, 'domainSources', 2) };
+}
+
+function scoreRelatedSource(base: DistinctiveTerms, terms: RelatedTerms) {
+  let shared = 0;
+  let score = 0;
+  for (const word of terms.words) {
+    const weight = base.words.get(word);
+    if (weight === undefined) continue;
+    shared += 1;
+    score += weight;
+  }
+  for (const domain of terms.domains) {
+    const weight = base.domains.get(domain);
+    if (weight === undefined) continue;
+    shared += 1;
+    score += weight;
+  }
+  if (shared < RELATED_MIN_TERMS || score < RELATED_MIN_SCORE) return null;
+  return Math.round(score * 100) / 100;
 }
 
 // Links per list in a neighbourhood; outgoing_count and incoming_count say
@@ -4000,7 +4090,7 @@ async function toolSourceNeighborhood(input: ToolArgs = {}, { scope, profile }: 
       const key = sourceRecordKey(record);
       if (key === bundle.key) continue;
       const terms = indexes[at].terms.get(key);
-      const score = terms && scoreRelatedSource(base, bundle.record.source_kind, record, terms);
+      const score = terms && scoreRelatedSource(base, terms);
       if (score) related.push({ score, record, link_count: (linksBySource.get(key) || []).length });
     }
   }
@@ -4040,7 +4130,7 @@ async function toolSourceNeighborhood(input: ToolArgs = {}, { scope, profile }: 
       ? `incoming_links holds the newest links to this source, not all ${incomingAll.length}; find_links with url ${absoluteSourceUrl(bundle.record.url)} lists every one.`
       : '',
     related.length > limit
-      ? `related_sources is the ${limit} most related of ${related.length} sources sharing ${RELATED_MIN_TERMS} or more distinctive words or picked domains with this one${limit < TOOL_LIMITS.source_neighborhood.max ? `; raise limit (up to ${TOOL_LIMITS.source_neighborhood.max}) for more` : ''}.`
+      ? `related_sources is the ${limit} most related of ${related.length} sources sharing distinctive words or picked domains with this one (rarer terms weigh more; score is their weight)${limit < TOOL_LIMITS.source_neighborhood.max ? `; raise limit (up to ${TOOL_LIMITS.source_neighborhood.max}) for more` : ''}.`
       : ''
   ].filter(Boolean);
   return markTruncated(
@@ -4054,13 +4144,14 @@ async function toolSourceNeighborhood(input: ToolArgs = {}, { scope, profile }: 
       // build (MCP 2.10.0).
       ...(similarBlogPosts.length ? { similar_posts: similarBlogPosts } : {}),
       outgoing_count: outgoingAll.length,
-      outgoing_links: outgoing.map(compactLink),
+      outgoing_links: outgoing.map(outgoingLink),
       incoming_count: incomingAll.length,
       incoming_links: incomingShown.map(compactLink),
       ...(crossSource.length ? { cross_source_count: crossSource.length } : {}),
       ...(crossShown.length ? { cross_source_links: crossShown.map(compactLink) } : {}),
-      // Every source related by RELATED_MIN_TERMS distinctive terms, of
-      // which related_sources holds the top limit (QA2 links L2-9, QA3 Q20).
+      // Every source whose shared distinctive terms weigh RELATED_MIN_SCORE
+      // or more, of which related_sources holds the top limit (QA2 links
+      // L2-9, QA3 Q20, review 2026-12-06).
       related_count: related.length,
       // Five domains say what a related source linked; the full list ran
       // to 700 chars an entry (archive_gems caps the same way).
@@ -4523,18 +4614,20 @@ async function toolFindEvidence(input: ToolArgs = {}, { scope }: ToolContext = {
     .slice(0, FIND_EVIDENCE_MAX_CLAIMS);
   if (!claims.length) return { error: 'claims is required: one to four statements to find evidence for' };
   const limit = toolLimit('find_evidence', input);
+  const sourceKind = normalizeSourceKind(input.source_kind || '');
+  const referenceBase = referenceBaseFor(sourceKind);
   const filters = {
     scope,
-    sourceKinds: normalizeSourceKind(input.source_kind || '') || undefined,
+    sourceKinds: sourceKind || undefined,
     voice: input.voice
   };
   const results = [];
   const records = await recordsByKey(scopeKinds(scope));
   for (const claim of claims) {
-    const hits = (await retrieve(claim, limit, filters)) as ArchiveRecord[];
-    results.push({
-      claim,
-      evidence: hits.map((chunk) => {
+    const hits = (await retrieve(claim, limit, filters, { referenceBase })) as ArchiveRecord[];
+    const { own, reference } = splitReference(hits, referenceBase);
+    const evidenceFor = (chunks: ArchiveRecord[]) =>
+      chunks.map((chunk) => {
         const passage = { ...compactSource(chunk), ...passageWindow(chunk, claim, EVIDENCE_PASSAGE_CHARS) } as Record<
           string,
           unknown
@@ -4550,7 +4643,11 @@ async function toolFindEvidence(input: ToolArgs = {}, { scope }: ToolContext = {
           ...(copies.length ? { copy_of: copies } : {}),
           ...(audio ? { audio } : {})
         };
-      })
+      });
+    results.push({
+      claim,
+      evidence: evidenceFor(own),
+      ...(reference.length ? { reference: evidenceFor(reference) } : {})
     });
   }
   return { results };
@@ -4564,11 +4661,31 @@ async function toolFindEvidence(input: ToolArgs = {}, { scope }: ToolContext = {
 // what the photo shows (alt text, caption, the words around it, the vision
 // description) and a blog post's title. A Weekly Thing issue title is not a
 // caption: it made every photo in WT344 "Artemis" (QA M4).
+// The alt wins (MCP 2.15.0, the 2026-12-06 review). Alt is the photo's
+// own text: Jamie wrote it, or the Librarian wrote it for an empty one
+// with the post around it (alt_text.generate_alt). The description is a
+// context-free vision pass (describe_media.py) and is wrong where they
+// disagree: 4 of 30 sampled pairs plainly contradicted the alt (pork
+// shoulders read as pastries, a Cornell cow as a white cross), 8 of 30
+// disagreed on something. So a photo with an alt is found by its alt and
+// shows it alone; the description stands in only where no alt says what
+// the photo shows. A bare file name or "image" says nothing.
+// What a photo shows in words: its alt, or failing that its description.
+// A Weekly Thing copy of a blog photo with an alt shows that alt
+// (alt_from_blog, set at load by withCopyAlts): the copy is the same picture,
+// and its own vision description is as unreliable as the blog photo's.
+function photoText(item: Record<string, unknown> | undefined): { alt?: string; description?: string } {
+  const alt = authoredAlt(item) || String(item?.alt_from_blog || '');
+  if (alt) return { alt };
+  return item?.description ? { description: String(item.description) } : {};
+}
+
 function mediaFields(item: Record<string, unknown>, kind: string): Array<[string, string]> {
+  const shown = photoText(item);
   const fields: Array<[string, unknown]> = [
-    ['alt', item.alt],
+    ['alt', shown.alt],
     ['context', item.context],
-    ['description', item.description],
+    ['description', shown.description],
     ...(kind === 'weekly_thing' ? [] : ([['title', item.subject]] as Array<[string, unknown]>)),
     // Last, so a word the photo's own text holds is credited there.
     ['filename', fileNameWords(item)]
@@ -4692,10 +4809,12 @@ function photoRanIn(wt: Corpus) {
 // A Weekly Thing copy and its blog photo carry separate vision
 // descriptions, captioned per url: WT340's copy of 0e514b8635.jpg is "an
 // indoor sports facility", the blog photo "an agility dog competition".
-// A photo matches when either copy's description holds the query words
-// (Jamie, 2026-10-01, QA3 Q13), so each copy is matched with its partner's
-// description too, and the blog photo, which is canonical, shows whichever
-// copy the words are in. "dog sports facility" found neither copy.
+// A photo matches when either copy's words hold the query words (Jamie,
+// 2026-10-01, QA3 Q13), so each copy is matched with its partner's text
+// too, and the blog photo, which is canonical, shows whichever copy the
+// words are in. "dog sports facility" found neither copy. A partner's text
+// is what it shows (photoText): its alt where it has one, so a Weekly Thing
+// copy with no alt is found by its blog photo's (2.15.0).
 const PHOTO_PARTNERS = new WeakMap<object, WeakMap<object, Map<string, Array<[string, string]>>>>();
 const NO_BLOG = {};
 
@@ -4720,12 +4839,22 @@ function photoPartners(wt: Corpus, blog: Corpus | undefined) {
   for (const item of (wt.media as Array<Record<string, unknown>> | undefined) || []) {
     if (item.copy_of_microblog_id == null || !item.canonical_url || item.issue_number == null) continue;
     const blogKey = photoPartnerKey(`blog-${String(item.copy_of_microblog_id)}`, item.canonical_url);
-    add(blogKey, `description (WT${String(item.issue_number)} copy)`, item.description);
-    add(
-      photoPartnerKey(`wt-${String(item.issue_number)}`, item.url),
-      'description (blog photo)',
-      blogPhotos.get(blogKey)?.description
-    );
+    const copy = photoText(item);
+    const blogPhoto = photoText(blogPhotos.get(blogKey));
+    // A blog photo with its own alt is found by that alone.
+    if (!authoredAlt(blogPhotos.get(blogKey)))
+      add(
+        blogKey,
+        `${copy.alt ? 'alt' : 'description'} (WT${String(item.issue_number)} copy)`,
+        copy.alt || copy.description
+      );
+    // A copy that already shows its blog photo's alt needs it no twice.
+    if (!item.alt_from_blog)
+      add(
+        photoPartnerKey(`wt-${String(item.issue_number)}`, item.url),
+        `${blogPhoto.alt ? 'alt' : 'description'} (blog photo)`,
+        blogPhoto.alt || blogPhoto.description
+      );
   }
   byBlog.set(blog || NO_BLOG, index);
   return index;
@@ -4780,7 +4909,8 @@ async function toolMediaSearch(input: ToolArgs = {}, { scope }: ToolContext = {}
       if (issue && issueKey(item.issue_number) !== issue) continue;
       // description = the vision captioning pass (describe_media.py): the
       // pixels' own words, so a photo is findable when the authored text
-      // says nothing (92% of WT media had empty alt before it).
+      // says nothing (92% of WT media had empty alt before it). Where an
+      // alt says what the photo shows, it alone is searched (photoText).
       const sourceId = mediaSourceId(item as ArchiveRecord, kind);
       const fields = [...mediaFields(item, kind), ...(partners.get(photoPartnerKey(sourceId, item.url)) || [])];
       const reasons: string[] = [];
@@ -4843,10 +4973,11 @@ async function toolMediaSearch(input: ToolArgs = {}, { scope }: ToolContext = {}
           ...(video ? { media_kind: 'video' } : {}),
           ...(item.video_url ? { video_url: item.video_url } : {}),
           ...(refusal ? { viewable: false, not_viewable_because: refusal } : {}),
-          alt: item.alt,
+          // The alt, or the description where there is no alt; never both
+          // (photoText). described: false is a photo with neither.
+          ...photoText(item),
           context: item.context,
-          description: item.description,
-          ...(item.description ? {} : { described: false }),
+          ...(authoredAlt(item) || item.description ? {} : { described: false }),
           source_kind: item.source_kind,
           issue_number: item.issue_number,
           subject: item.subject,
@@ -5015,12 +5146,7 @@ async function toolOnThisDay(input: ToolArgs = {}, { scope }: ToolContext = {}) 
       };
       if (kind === 'blog' && record.section === 'Micropost') item.micropost = true;
       if (record.abstract_source === 'generated' && !record.description && excerpt) item.excerpt_generated = true;
-      if (photo)
-        item.photo = {
-          url: photo.url,
-          ...(photo.alt ? { alt: photo.alt } : {}),
-          ...(photo.description ? { description: photo.description } : {})
-        };
+      if (photo) item.photo = { url: photo.url, ...photoText(photo) };
       byYear.set(year, [...(byYear.get(year) || []), item]);
       timeOfDay.set(item, publishedInstant(record));
     }

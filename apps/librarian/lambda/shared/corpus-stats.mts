@@ -182,6 +182,34 @@ function topCounts(map: Map<string, number>, key: string, limit = 8) {
     .map(([name, count]) => ({ [key]: name, count }));
 }
 
+// The 2026-12-06 review (MCP 2.15.0): top_text_terms still led with
+// everyday words ("see", "people", "think", "things", "use", "many"), the
+// colours and "showing" of photo alt text, month and weekday names from
+// dated issues, and "tonight", "big", "nice", "update". Common English,
+// the calendar, colours and the words alt text is made of.
+const REVIEW_STOPWORDS = `
+  about above across actually afternoon against ago almost along already although always among amount any anyone
+  anything anyway around ask asked away back bad became become began behind being below best better between beyond
+  big bit both bring brought called came come comes coming couldn didn different doesn done down during each early
+  easy either else end enough even evening ever every everyone everything far few find found full further gave gets
+  getting give given gives goes going gone gotten having her hers herself high himself however including inside
+  instead isn itself keep kind knew know known large last late later least left less let lets little long look looking
+  looks lot lots love loved made make makes making many may maybe might mine morning most much must myself near need
+  needs never next nice night none nor nothing often okay old once onto other others otherwise ought ours own part
+  people perhaps place point pretty put quite rather read real right round said same saw say says see seeing seem
+  seemed seems seen several shall should show showed showing shown shows side since small someone something sometimes
+  soon still such sure take taken takes taking tell thank thanks theirs thing things think thinking thought though
+  through thus together tonight too took toward towards tried try trying turn turned under until update updates upon
+  use used uses using usual usually want wanted wants ways week weekend well went whatever whether whole whom whose
+  within without won wonderful work wouldn yeah year years yes yesterday yet yours yourself
+  january february march april june july august september october november december
+  jan feb mar apr jun jul aug sep sept oct nov dec
+  monday tuesday wednesday thursday friday saturday sunday
+  white black blue red green yellow orange purple pink brown gray grey dark light bright colorful colored
+  image images photo photos picture pictures screenshot background foreground smiling seated sitting standing man woman
+  table wooden three four five six seven eight nine ten interesting amazing fun article articles link links
+`;
+
 // Frequent function words and URL fragments that were dominating
 // top_text_terms ("for" 488, "https" 463, "com" 434).
 const EXTRA_STOPWORDS = new Set([
@@ -264,23 +292,30 @@ const EXTRA_STOPWORDS = new Set([
   'first',
   'good',
   'really',
-  'today'
+  'today',
+  ...REVIEW_STOPWORDS.split(/\s+/).filter(Boolean)
 ]);
 
 // Issue references ("wt350") are citations, not topics.
 const ISSUE_REF = /^wt\d+$/;
 
+// A possessive counts as its word ("radio's" is radio); any other
+// contraction ("i'm", "it's" after the possessive, "don't") is a function
+// word and drops.
+function baseTerm(term: string) {
+  const base = term.replace(/'s$/, '');
+  return base.includes("'") || base.length < 3 ? '' : base;
+}
+
 function terms(value: unknown, { maxChars = 0 }: { maxChars?: number } = {}): string[] {
   const text = String(value || '').replace(/https?:\/\/\S+/g, ' ');
   const input = maxChars ? text.slice(0, maxChars) : text;
-  return (
-    input
-      .toLowerCase()
-      .match(/[a-z][a-z0-9'-]{2,}/g)
-      ?.filter(
-        (term) => !STOPWORDS.has(term) && !EXTRA_STOPWORDS.has(term) && !/^\d+$/.test(term) && !ISSUE_REF.test(term)
-      ) || []
-  );
+  return (input.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) || [])
+    .map(baseTerm)
+    .filter(
+      (term) =>
+        term && !STOPWORDS.has(term) && !EXTRA_STOPWORDS.has(term) && !/^\d+$/.test(term) && !ISSUE_REF.test(term)
+    );
 }
 
 function subjectTerms(value: unknown) {

@@ -274,11 +274,11 @@ test('on_this_day runs a day of blog posts by Chicago time of day (QA3 Q17)', as
   assert.match(spec.description, /blog posts by Chicago time of day/);
 });
 
-test('source_neighborhood relates sources by 3 shared distinctive terms, and the count is the list (QA3 Q20)', async () => {
+test('source_neighborhood relates sources by the weight of shared distinctive terms, and the count is the list (QA3 Q20, review 2026-12-06)', async () => {
   // Thirty posts share "kitchen" (too common to count); a few share rare words.
   const texts = {
-    1: 'Hildene mansion gardens and the Lincoln family kitchen.',
-    2: 'Hildene mansion gardens again, with the kitchen.',
+    1: 'Hildene mansion gardens and the Lincoln estate in Manchester, Vermont, a kitchen.',
+    2: 'Hildene mansion gardens again: the Lincoln estate, Manchester, Vermont, the kitchen.',
     3: 'Hildene mansion kitchen, nothing else in common.',
     4: 'Lincoln and the gardens, a kitchen visit.'
   };
@@ -306,13 +306,14 @@ test('source_neighborhood relates sources by 3 shared distinctive terms, and the
     blog: { posts, chunks }
   });
   const out = await ARCHIVE_TOOLS.source_neighborhood({ id: 'blog-1' }, { scope: 'all' });
-  // blog-2 shares hildene, mansion, gardens; blog-3 two words; blog-4 two.
+  // blog-2 shares seven distinctive words; blog-3 two words; blog-4 two.
   assert.deepEqual(
     out.related_sources.map((item) => item.id),
     ['blog-2']
   );
   assert.equal(out.related_count, 1);
+  assert.ok(out.related_sources[0].score >= 3.5, JSON.stringify(out.related_sources[0]));
   const [spec] = mcpToolDeclarations(['source_neighborhood']);
-  assert.match(spec.description, /at least 3 distinctive/);
-  assert.match(spec.outputSchema.properties.related_count.description, /at least 3 distinctive terms/);
+  assert.match(spec.description, /at least 3 distinctive words or picked domains .* whose rarity weighs 3.5 or more/);
+  assert.match(spec.outputSchema.properties.related_count.description, /weighs 3.5 or more/);
 });

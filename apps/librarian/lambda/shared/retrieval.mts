@@ -196,6 +196,39 @@ function ownRows(corpus: Corpus): Corpus {
   return { chunks: (corpus.chunks || []).filter((chunk) => !isReferenceRow(chunk)) };
 }
 
+// The blog's one address is https://www.thingelstad.com (review
+// 2026-12-06): corpora built from micro.blog carry 3,913 posts at
+// micro.thingelstad.com or jthingelstad.micro.blog, often over http, and
+// every one of them is served at www (curl-checked: all 111 micro.blog-only
+// posts and a sample of 40 others answer 200 there). The address is
+// rewritten once at load, on the fields that name a post (a post's or
+// chunk's url, a photo's source_url, a link's post_url, source_url and
+// target_post_url); a link's own url is what the source wrote and stays.
+// get_source still takes every old form: urlKey folds the hosts together.
+const LEGACY_BLOG_ORIGIN = /^https?:\/\/(?:(?:www\.|micro\.)?thingelstad\.com|jthingelstad\.micro\.blog)(?=[/?#]|$)/i;
+const BLOG_URL_FIELDS: Record<string, string[]> = {
+  posts: ['url'],
+  chunks: ['url'],
+  media: ['source_url'],
+  links: ['post_url', 'source_url', 'target_post_url']
+};
+
+export function canonicalBlogUrl(value: unknown) {
+  if (typeof value !== 'string') return value;
+  return value.replace(LEGACY_BLOG_ORIGIN, 'https://www.thingelstad.com');
+}
+
+export function withCanonicalBlogUrls(corpus: Corpus | undefined) {
+  if (!corpus) return corpus;
+  for (const [layer, fields] of Object.entries(BLOG_URL_FIELDS)) {
+    const rows = ((corpus as Record<string, unknown>)[layer] || []) as Record<string, unknown>[];
+    for (const row of rows) {
+      for (const field of fields) if (typeof row[field] === 'string') row[field] = canonicalBlogUrl(row[field]);
+    }
+  }
+  return corpus;
+}
+
 // A blog post's identity is its microblog_id, never its url: micro.blog gave
 // several posts one permalink (6 urls, 14 posts, mostly 000000.html imports),
 // and keying by url merged them (QA 2026-09-30). Corpora built before
@@ -206,6 +239,7 @@ function ownRows(corpus: Corpus): Corpus {
 // page_id and are never given a post's id.
 export function withBlogIdentity(corpus: Corpus | undefined) {
   if (!corpus) return corpus;
+  withCanonicalBlogUrls(corpus);
   type Row = Record<string, unknown>;
   const layer = (name: string) => ((corpus as Record<string, unknown>)[name] || []) as Row[];
   const idsByUrl = new Map<string, unknown[]>();
@@ -263,11 +297,12 @@ export function primeCorpusCachesForTests(fixtures: {
 }) {
   // No reference fixture is an empty one: the older corpora carry the rows.
   referenceCorpusCache = fixtures.reference || { ...EMPTY_CORPUS };
-  corpusCache = withReferenceRows(fixtures.weekly_thing, referenceCorpusCache, 'weekly_thing');
+  corpusCache = withReferenceRows(withCanonicalBlogUrls(fixtures.weekly_thing), referenceCorpusCache, 'weekly_thing');
   blogCorpusCache = withBlogAppearances(
     withReferenceRows(withBlogIdentity(fixtures.blog), referenceCorpusCache, 'blog'),
     corpusCache
   );
+  withCopyAlts(blogCorpusCache, corpusCache);
   podcastCorpusCache = fixtures.podcast;
   // No links fixture is an empty links corpus, as before it was uploaded.
   linksCorpusCache = fixtures.link || { ...EMPTY_CORPUS };
@@ -332,9 +367,10 @@ async function loadCorpusUnshared(kind = 'weekly_thing'): Promise<Corpus> {
   const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   if (!response.Body) throw new Error('Corpus object body is empty');
   const loaded = (await bodyToJson(response.Body)) as Corpus;
-  corpusCache = withReferenceRows(loaded, await loadReferenceCorpus(), 'weekly_thing')!;
+  corpusCache = withReferenceRows(withCanonicalBlogUrls(loaded), await loadReferenceCorpus(), 'weekly_thing')!;
   sectionNamesCache = undefined;
   withBlogAppearances(blogCorpusCache, corpusCache);
+  withCopyAlts(blogCorpusCache, corpusCache);
   logEvent('info', 'corpus_loaded', {
     source: 's3',
     scope: 'weekly_thing',
@@ -418,6 +454,7 @@ async function loadBlogCorpusUnshared() {
   if (blog === blogCorpusCache && !blog.appearance_stats && !corpusCache && process.env.CORPUS_BUCKET) {
     await loadCorpus('weekly_thing').catch(() => undefined);
   }
+  withCopyAlts(blog, corpusCache);
   return withBlogAppearances(blog, corpusCache) || blog;
 }
 
@@ -1617,6 +1654,14 @@ export async function retrieve(
     // Replaces the keyword leg with another engine over the same rows (the
     // eval measures FTS5 variants this way). No caller passes it.
     lexicalEngine?: LexicalEngine;
+    // Where the reference base goes (MCP 2.15.0). join, the default and
+    // the /retrieve contract: its passages compete for the page with the
+    // rest. apart: the page holds the requested sources alone, and the
+    // reference passages that ranked inside the joint top limit follow it,
+    // at most referenceLimit of them (isReferenceRow tells them apart), so
+    // a named source_kind is never crowded out. leave: no reference pool.
+    referenceBase?: ReferenceBase;
+    referenceLimit?: number;
   } = {}
 ) {
   if (filters.category && !(filters.categoryPostIds instanceof Set)) {
@@ -1629,13 +1674,15 @@ export async function retrieve(
   // corpora leave its rows to it, and no scope or source kind reaches it,
   // so none can leave it out. The other filters hold (it is undated, so a
   // year, before or calendar filter keeps none of it).
+  const referenceBase = opts.referenceBase || 'join';
   const separate = hasReferenceBase(await loadCorpus('reference'));
+  const withReference = separate && referenceBase !== 'leave';
   const keep = (chunk: CorpusChunk) => (!separate || !isReferenceRow(chunk)) && matchesFilters(chunk, filters);
   const referenceFilters = { ...filters, sourceKinds: undefined, excludeSourceKinds: undefined };
   const keepReference = (chunk: CorpusChunk) => matchesFilters(chunk, referenceFilters);
   const pools: Array<[string, (chunk: CorpusChunk) => boolean]> = [
     ...kinds.map((kind): [string, (chunk: CorpusChunk) => boolean] => [kind, keep]),
-    ...(separate ? [['reference', keepReference] as [string, (chunk: CorpusChunk) => boolean]] : [])
+    ...(withReference ? [['reference', keepReference] as [string, (chunk: CorpusChunk) => boolean]] : [])
   ];
 
   // engines narrows the run to one engine (the retrieval eval measures each
@@ -1702,14 +1749,30 @@ export async function retrieve(
   // enough for grounding pools (welcome chips) where latency matters more
   // than final ordering precision. Answer-path retrieval always reranks.
   opts.inspectPool?.(fused);
-  if (opts.rerank === false) return withAgeLabel(pageWithoutTwins(fused, limit));
-  return withAgeLabel(pageWithoutTwins(await rerankSources(query, fused, limit, fused.length, poolSize), limit));
+  const ranked = opts.rerank === false ? fused : await rerankSources(query, fused, limit, fused.length, poolSize);
+  if (referenceBase !== 'apart' || !withReference) return withAgeLabel(pageWithoutTwins(ranked, limit));
+  const reference = ranked
+    .slice(0, limit)
+    .filter(isReferenceRow)
+    .slice(0, opts.referenceLimit ?? REFERENCE_APART_LIMIT);
+  return withAgeLabel([
+    ...pageWithoutTwins(
+      ranked.filter((chunk) => !isReferenceRow(chunk)),
+      limit
+    ),
+    ...reference
+  ]);
 }
+
+export type ReferenceBase = 'join' | 'apart' | 'leave';
+// The most reference passages a source_kind search shows beside its page.
+export const REFERENCE_APART_LIMIT = 3;
 
 // The corpora a retrieval scans: the scope's, and the links corpus when
 // sourceKinds names link (whatever the scope: no scope holds it). A request
 // for link alone scans only the links corpus, since sourceKinds would keep
-// nothing from the others; the reference base joins in retrieve() as always.
+// nothing from the others; the reference base joins in retrieve() unless
+// the caller sets it apart or leaves it (referenceBase).
 export function retrievalKinds(filters: RetrievalFilters = {}): string[] {
   const selected = stringList(filters.sourceKinds);
   const wantsLinks = selected.includes(LINK_KIND);
@@ -1869,6 +1932,41 @@ export function journalCopyPosts(chunk: CorpusChunk): Array<Record<string, unkno
   );
 }
 
+// A photo's authored alt (archive-tools photoText): none when it is empty,
+// a placeholder such as "image" (33 Weekly Thing photos) or a bare file name.
+const PLACEHOLDER_ALTS = new Set(['image', 'img', 'photo', 'picture', 'screenshot', 'untitled']);
+
+export function authoredAlt(item: Record<string, unknown> | undefined): string {
+  const alt = String(item?.alt || '').trim();
+  if (!alt || PLACEHOLDER_ALTS.has(alt.toLowerCase())) return '';
+  if (/^[\w.-]+\.(?:jpe?g|png|gif|webp|heic|tiff?)$/i.test(alt)) return '';
+  return alt;
+}
+
+// A Weekly Thing copy of a blog photo (copy_of_microblog_id, canonical_url)
+// is the same picture; when the blog photo has an authored alt and the copy
+// none, the copy carries it as alt_from_blog, so the copy shows the alt and
+// not its own vision description (review 2026-12-06: WT340's copy of the
+// SPS Ignite mini-golf course read "an indoor sports facility", the blog
+// photo's description "an agility dog competition"). Set once both corpora
+// are loaded, beside withBlogAppearances.
+export function withCopyAlts(blog: Corpus | undefined, weekly: Corpus | undefined) {
+  if (!blog || !weekly) return;
+  type Row = Record<string, unknown>;
+  const alts = new Map<string, string>();
+  for (const item of ((blog as Row).media || []) as Row[]) {
+    const alt = authoredAlt(item);
+    if (alt && item.microblog_id != null && item.url)
+      alts.set(`${String(item.microblog_id)}\0${String(item.url)}`, alt);
+  }
+  if (!alts.size) return;
+  for (const item of ((weekly as Row).media || []) as Row[]) {
+    if (item.copy_of_microblog_id == null || !item.canonical_url || authoredAlt(item)) continue;
+    const alt = alts.get(`${String(item.copy_of_microblog_id)}\0${String(item.canonical_url)}`);
+    if (alt) item.alt_from_blog = alt;
+  }
+}
+
 // Where a blog post appears in The Weekly Thing, two lists (Jamie,
 // 2026-10-01): also_in_issues, the issues whose Journal reprints the post;
 // linked_from_issues, the issues that link it without reprinting it (a
@@ -2021,4 +2119,45 @@ function rowsById(kind: string): Promise<Map<string, CorpusChunk>> {
 }
 function keywordIndex(): Promise<KeywordIndexState> {
   return loadOnce('keyword-index', loadKeywordIndexUnshared);
+}
+
+// Loads what a retrieval reads, in the background, as soon as the archive
+// server listens (review 2026-12-06). A new environment otherwise loaded its
+// corpora on its first tool call: the Weekly Thing about 7.8 s and the blog
+// 8.2 s at p50, so that call took up to 22.7 s, and the MCP's first
+// find_evidence after a quiet spell timed out. Lambda's guide for Web
+// Functions asks for exactly this: defer heavy loading until the server
+// listens, and let requests await the shared promise (loadOnce). Loading in
+// parallel gains nothing (the parse is CPU-bound: 6.0 s one by one, 6.2 s
+// together, locally), so it runs one by one, the most used first. A failed
+// step is logged and left: loadOnce forgets a failure, so the first request
+// that needs the corpus loads it as before. The saved links stay lazy (only
+// a call naming source_kind link reads them). LIBRARIAN_PREWARM=off turns
+// it off; with no CORPUS_BUCKET (tests, local) it does nothing.
+export const PREWARM_KINDS = ['reference', 'weekly_thing', 'blog', 'podcast'];
+
+export async function prewarmArchive() {
+  if (String(process.env.LIBRARIAN_PREWARM || '').toLowerCase() === 'off') return { skipped: 'off' };
+  if (!process.env.CORPUS_BUCKET) return { skipped: 'no_bucket' };
+  const start = performance.now();
+  const steps: Record<string, number | string> = {};
+  const step = async (name: string, work: () => Promise<unknown>) => {
+    const at = performance.now();
+    try {
+      await work();
+      steps[name] = Math.round(performance.now() - at);
+    } catch (error) {
+      steps[name] = 'failed';
+      logEvent('error', 'prewarm_step_failed', errorFields(error, { step: name }));
+    }
+  };
+  for (const kind of PREWARM_KINDS) {
+    await step(kind, async () => {
+      await loadCorpus(kind);
+      await rowsById(kind);
+    });
+    if (kind === 'weekly_thing') await step('keyword_index', keywordIndex);
+  }
+  logEvent('info', 'prewarm_completed', { steps, duration_ms: Math.round(performance.now() - start) });
+  return { steps };
 }

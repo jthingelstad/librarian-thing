@@ -95,9 +95,22 @@ test('lens: phantom substring sources are gone; first is a real ENS source', () 
   const lens = buildArchiveLens({ topic: 'ENS', operation: 'first_last', ...lensFixture() });
   assert.equal(resolve(lens, lens.first).subject, 'ENS on Ethereum');
   assert.ok(lens.total_count <= 2);
-  for (const id of lens.timeline) {
+  for (const id of [lens.first, lens.latest].filter(Boolean)) {
     assert.ok(resolve(lens, id).match_reasons.length > 0, 'match_reasons stay visible');
   }
+});
+
+test('lens: first_last returns the ends, the counts and nothing else (review 2026-12-06)', () => {
+  const lens = buildArchiveLens({ topic: 'ENS', operation: 'first_last', ...lensFixture() });
+  for (const field of ['timeline', 'latest_sources', 'years', 'sources', 'reading_path']) {
+    assert.ok(!(field in lens), `${field} is left out`);
+  }
+  assert.ok(lens.total_count >= 1 && lens.counts_by_year, 'the counts stay');
+  assert.deepEqual(
+    Object.keys(lens.sources_by_id).sort(),
+    [...new Set([lens.first, lens.latest].filter(Boolean))].sort(),
+    'only the first and latest records are serialized'
+  );
 });
 
 test('lens: same source with and without microblog_id merges into one (P2.9)', () => {
@@ -115,7 +128,7 @@ test('lens: internal "chunk" kind never leaks into results (P2.10)', () => {
 });
 
 test('lens: each source serializes exactly once, referenced by id (round2 P1)', () => {
-  const lens = buildArchiveLens({ topic: 'ENS', operation: 'first_last', ...lensFixture() });
+  const lens = buildArchiveLens({ topic: 'ENS', operation: 'reading_path', ...lensFixture() });
   const serialized = JSON.stringify(lens);
   const subjectHits = serialized.match(/"ENS on Ethereum"/g) || [];
   assert.equal(subjectHits.length, 1, 'full record appears once, everything else references its id');

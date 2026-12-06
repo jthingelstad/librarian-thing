@@ -165,7 +165,22 @@ export function promptFingerprint(): string {
 //        the identity page say so. serverInfo.name stays librarian, the
 //        machine id clients key on; the address, librarian:// resources and
 //        source ids are unchanged. No tool, argument or field changes.
-export const MCP_SERVER_VERSION = '2.14.0';
+// 2.15.0 (2026-12-06): the outside review of the thingelstad.com MCP.
+//        A named source_kind (weekly_thing, blog, podcast) holds results to
+//        that source; the reference passages that ranked with it come back
+//        apart, in reference (at most 3), and source_kind link leaves the
+//        reference base out (it crowded the saved links out). An authored
+//        alt is a photo's text: the vision description shows, and matches,
+//        only where there is no alt. archive_lens first_last returns the
+//        counts and the two ends only; corpus_stats names oldest and newest
+//        as pointers and lists the first limit reference documents
+//        (document_count), and its limit defaults to 6, not 12 (years of
+//        yearly_signals were most of the default result).
+//        source_neighborhood's outgoing links no longer repeat the source,
+//        and related weighs shared terms by rarity (score is that weight).
+//        corpus_stats' yearly terms drop stopwords, and blog urls are
+//        https://www.thingelstad.com (get_source still takes the old hosts).
+export const MCP_SERVER_VERSION = '2.15.0';
 
 export function serverVersion() {
   return `${MCP_SERVER_VERSION}+tools.${promptFingerprint()}`;
