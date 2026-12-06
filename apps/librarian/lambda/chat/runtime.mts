@@ -112,6 +112,7 @@ import {
 } from '../shared/conversation-modes.mjs';
 import { LIBRARIAN_CONTRACT_VERSION, supportsRequestedContract } from '../shared/librarian-contract.mjs';
 import { loadRuntimeSecrets } from '../shared/runtime-secrets.mjs';
+import { handleToolsV1 } from '../shared/tools-v1.mjs';
 
 const DEFAULT_MAX_TOOL_TURNS = 7;
 const DEFAULT_CHAT_SLOW_NOTICE_MS = 75000;
@@ -1732,6 +1733,70 @@ export async function handleStreamRequest(
       s500.write(JSON.stringify({ error: 'Retrieval failed.', request_id: requestId }));
       s500.end();
       logEvent('error', 'retrieve_failed', { ...summary, caller, status_code: 500, error_type: errorName(error) });
+    }
+    return;
+  }
+
+  // tools/v1, the thingelstad.com MCP's door to the tools
+  // (shared/tools-v1.mts). Only a SigV4-signed call straight to the live
+  // endpoint gets here: CloudFront stamps X-Amz-Cf-Id on every origin
+  // request, so a request carrying it came through a distribution and is
+  // refused, whatever a behavior routes.
+  if (path === '/tools/v1') {
+    const finish = (statusCode: number, payload: unknown, fields: JsonRecord = {}) => {
+      const stream = jsonResponseStream(responseStream, statusCode, {});
+      stream.write(JSON.stringify(payload));
+      stream.end();
+      logEvent(statusCode < 400 ? 'info' : 'warning', 'tools_v1_request_completed', {
+        ...summary,
+        ...fields,
+        status_code: statusCode,
+        duration_ms: Math.round(performance.now() - start)
+      });
+    };
+    try {
+      if (normalizeHeaders(event.headers || {})['x-amz-cf-id']) {
+        finish(
+          403,
+          { error: { code: 'forbidden', message: 'tools/v1 is not served through CloudFront.' } },
+          {
+            reason: 'via_cloudfront'
+          }
+        );
+        return;
+      }
+      if (method !== 'POST') {
+        finish(405, { error: { code: 'bad_request', message: 'Use POST for tools/v1.' } });
+        return;
+      }
+      const body = parseBody(event);
+      if (body.action === 'call') {
+        const limit = Number(process.env.TOOLS_V1_RATE_LIMIT_MAX || 6000);
+        if (!(await checkRateLimit('service#tools_v1', limit))) {
+          finish(429, {
+            error: { code: 'rate_limited', message: 'tools/v1 hourly limit reached. Try again shortly.' }
+          });
+          return;
+        }
+      }
+      const invoke = async (name: string, input: JsonRecord) => {
+        const handler = (ARCHIVE_TOOLS as Record<string, (input?: JsonRecord, context?: JsonRecord) => unknown>)[name];
+        if (!handler) throw new Error(`Unknown tool: ${name}`);
+        return handler(input, { scope: 'all' });
+      };
+      const result = await handleToolsV1(body, invoke);
+      finish(result.statusCode, { ...result.payload, request_id: requestId }, result.log);
+    } catch (error) {
+      logEvent('error', 'request_failed', errorFields(error, { ...summary, route: 'tools_v1' }));
+      try {
+        finish(500, { error: { code: 'internal_error', message: 'tools/v1 failed.' }, request_id: requestId });
+      } catch {
+        try {
+          responseStream.end();
+        } catch {
+          /* stream already gone */
+        }
+      }
     }
     return;
   }

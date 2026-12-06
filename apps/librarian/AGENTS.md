@@ -27,7 +27,7 @@ Both have the fixed Web Function memory allocation; their timeouts are 35s and
 HTTP servers and evaluator in `infra/cloudformation.yaml`:
 
 - **`NativeAuthFunction`** (`lambda/web/auth.mts` → `lambda/auth/handler.mts`) — private native HTTP server. Handles Buttondown subscriber lookup, Fastmail/JMAP magic-link login, HMAC session mint/redeem, user conversation list/get/create/rename/share/unshare/delete, the public GET /share/{token} snapshot, and profile updates. Eight requests per environment, two environments, timeout 35s.
-- **`NativeArchiveFunction`** (`lambda/web/archive.mts` → `lambda/chat/runtime.mts`) — private native HTTP server with SSE streaming. Handles `/chat` (SSE-streamed agent loop with server-side history; without a valid session it falls through to the guest lane - `handleGuestChat`: no persistence/memory/profile, client-supplied sanitized history, WEB_TOOLS only, IP-keyed rate limit + strict per-visitor and global daily quotas), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON-only retrieval for wt-builder), `/mcp` (MCP streamable HTTP in stateless mode: OAuth bearer auth via validateAccessToken, the ARCHIVE_TOOLS registry as MCP tools plus `view_photo` — an MCP-only tool outside the registry (`shared/photo-view.mts`) that returns archive photos as image content blocks so MCP clients render them inline and get vision over them; allowlisted archive hosts only, max 3 per call, base64 never enters audit rows or the chat loop's evidence — per-user daily mcp quota pool), and `/tools` (the WebMCP page-tool door: house-style list/call actions over WEB_TOOLS - the MCP set minus fetch_page/web_search - session-authenticated via resolveSessionToken, per-user daily web_tools quota, reached by the web app same-origin as /api/tools; deliberately not routed on librarian.thingelstad.com). One request per environment, five environments, timeout 300s.
+- **`NativeArchiveFunction`** (`lambda/web/archive.mts` → `lambda/chat/runtime.mts`) — private native HTTP server with SSE streaming. Handles `/chat` (SSE-streamed agent loop with server-side history; without a valid session it falls through to the guest lane - `handleGuestChat`: no persistence/memory/profile, client-supplied sanitized history, WEB_TOOLS only, IP-keyed rate limit + strict per-visitor and global daily quotas), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON-only retrieval for wt-builder), `/mcp` (MCP streamable HTTP in stateless mode: OAuth bearer auth via validateAccessToken, the ARCHIVE_TOOLS registry as MCP tools plus `view_photo` — an MCP-only tool outside the registry (`shared/photo-view.mts`) that returns archive photos as image content blocks so MCP clients render them inline and get vision over them; allowlisted archive hosts only, max 3 per call, base64 never enters audit rows or the chat loop's evidence — per-user daily mcp quota pool), `/tools/v1` (the thingelstad.com MCP's IAM-signed tool contract; see "tools/v1" below), and `/tools` (the WebMCP page-tool door: house-style list/call actions over WEB_TOOLS - the MCP set minus fetch_page/web_search - session-authenticated via resolveSessionToken, per-user daily web_tools quota, reached by the web app same-origin as /api/tools; deliberately not routed on librarian.thingelstad.com). One request per environment, five environments, timeout 300s.
 - **`LibrarianEvalFunction`** (`lambda/eval/handler.mts`) — DynamoDB Stream consumer. Reviews server-side conversations out of band and writes summary/quality/flags back to canonical conversation rows. Memory 1024 MB, timeout 180s, ReservedConcurrentExecutions = 1.
 
 All functions share the same IAM role (`LibrarianFunctionRole`) and `shared/`
@@ -375,6 +375,38 @@ resolved into plaintext configuration. A new credential goes into the secret (by
 - **The fast calls on Haiku 5.5.** Haiku 5.5 thinks by default, returns a 400 for any temperature/top_p/top_k and for assistant prefill, and spends its thinking out of `max_tokens`. `oneShotInferenceConfig()` (`shared/anthropic.mts`) gives each one-shot call its shape: models on the `modelAcceptsSamplingParams()` allowlist (Claude 3, Haiku 4.5, Sonnet/Opus 4 through 4.6) keep the old text budget and temperature; every other id, including any new one, gets no sampling params, an explicit `output_config.effort`, and a budget with room for thinking. Preflight, welcome and thank-you run at `low` (4000 / 4000 / 2000 tokens, against the old 650 / 450 / 120); the eval reviewer at `medium` (8000, against 1100). The `BEDROCK_*_MAX_TOKENS` env vars still override either shape. `oneShotText()` reads text blocks only (a thinking block comes first) and throws `UnusableModelResponseError` on `stop_reason: refusal` or a `max_tokens` stop with no text, after a `model_response_unusable` log line, so each call's own failure path takes it: preflight passes through, the thank-you uses its fixed line, no welcome set is stored, and the eval counts a failure without writing the row. Haiku 5.5 also counts about 30% more tokens than Haiku 4.5 for the same text, at a tenth of the price.
 - **The 5.5 models always think.** `agentInferenceConfig()` in `shared/anthropic.mts` sends them adaptive thinking, `output_config.effort` (`THINGY_EFFORT`, default `medium`), and `max_tokens` 16000, because the budget covers thinking as well as the answer. The notes they write between tool calls come back as thinking blocks, empty unless `thinking.display` is `updates`, a beta (`thinking-display-updates-2026-08-18`), so the chat loop runs on `client.beta.messages` and streams those notes the way it streamed text before. The answer is the text blocks only. Thinking blocks go back unchanged and the turn's messages stay append-only: these models reject a thinking block whose earlier conversation changed (moving a `cache_control` breakpoint does not count). Each chat request rebuilds its conversation from stored text, so no thinking block crosses requests or models. Older ids (`claude-sonnet-4-6` and the rest) get the old request shape, so rolling back is an env change.
 - **The Claude 5 family rejects sampling params.** `modelAcceptsSamplingParams()` in `shared/aws-clients.mts` gates `temperature` out for sonnet-5/opus-5/opus-4.7/opus-4.8/fable - sending it is a 400, not a no-op. Every Claude call site uses the same gate.
+
+## tools/v1 (the thingelstad.com MCP's door, 2026-12-06)
+
+`POST /tools/v1` on the archive Web Function is the tool contract the
+thingelstad.com MCP (mcp.thingelstad.com, its own repo) calls instead of
+running tools itself (plan: `docs/PLAN-2026-12-06-mcp-thingelstad-com.md`).
+The code is `lambda/shared/tools-v1.mts`, the route glue is in
+`chat/runtime.mts`, and `tests/tools-v1.test.mjs` pins it.
+
+- **Auth is IAM.** The caller signs with SigV4 straight to the live endpoint
+  (`NativeArchiveLiveEndpoint`, IamAuth); its role holds
+  `lambda:InvokeWebFunctionEndpoint` on that endpoint. No distribution routes
+  the path, and the route refuses any request carrying `X-Amz-Cf-Id` (403), so
+  it is never reachable through CloudFront whatever a behavior says.
+- **`{action: 'list'}`** returns `contract`, the declarations of the MCP launch
+  tools (as `/mcp` declares them; not `view_photo`, which is the MCP's own),
+  `retired_tools`, a 16-hex `fingerprint` of the declarations and
+  `librarian_version`.
+- **`{action: 'call', name, arguments, caller, render}`**: `caller.account` is
+  required (opaque, logged), `caller.client` and `caller.entitlements` are
+  logged; `render.max_chars` (4,000 to 48,000, default 48,000) and
+  `render.server_version` (the MCP's) shape the rendered result. The answer is
+  `{outcome, is_error, truncated, text, structured?, librarian_version}`;
+  `outcome` is `ok`, `tool_error`, `invalid_arguments` (the tool never ran) or
+  `failed`. Unknown and retired names are 404 `unknown_tool` (a retired name
+  says its replacement); a bad body is 400 `bad_request`.
+- It writes no audit rows (the MCP keeps its own), logs one
+  `tools_v1_request_completed` line per request with the caller fields, and
+  holds a service-wide hourly limit on calls (`TOOLS_V1_RATE_LIMIT_MAX`,
+  default 6,000).
+- Versioning follows `/retrieve`: additions are minor, a breaking change is a
+  new path (`/tools/v2`) with both served until the MCP moves.
 
 ## OAuth authorization server (for the live MCP surface)
 
