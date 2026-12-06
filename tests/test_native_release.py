@@ -180,7 +180,7 @@ def test_log_setup_skips_a_missing_web_function_local_group(monkeypatch):
 
 
 def test_prepare_publishes_the_corpus_versions_beside_the_build_id(tmp_path):
-    # The sync page compares /health's corpus_versions with the objects'
+    # A reader compares /health's corpus_versions with the objects'
     # current versions, so the parameter must name every artifact the
     # build id hashes, with the same version the hash used.
     from pipeline.deploy.native_release import prepare

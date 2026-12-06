@@ -154,7 +154,7 @@ test('actual native route layers retain contract refusals and bearerless MCP cha
       assert.equal(health.status, 200);
       const body = await health.json();
       assert.equal(body.ok, true);
-      // Both doors say what they were built from (the sync page reads it).
+      // Both doors say what they were built from (a reader compares it with the corpus objects).
       assert.equal(body.source_revision, 'build-fixture');
       assert.deepEqual(body.corpus_versions, { 'artifacts/corpus.json': 'v-fixture' });
       assert.equal(body.keyword_index, undefined, 'only the release probe opens the keyword index');

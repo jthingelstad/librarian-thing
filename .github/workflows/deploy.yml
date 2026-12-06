@@ -58,8 +58,6 @@ jobs:
     # adds at least 27 more: 7.4M tokens paced under its 300,000-a-minute
     # limit (measured 2026-11-01), so the ceiling leaves room for that.
     timeout-minutes: 120
-    outputs:
-      sync_evidence: ${{ steps.sync_after.outputs.ready }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -500,11 +498,6 @@ jobs:
           allowed-account-ids: '999153317627'
           aws-region: us-east-1
 
-      # Capture the running versions before any new corpus reaches S3.
-      - name: Snapshot native serving identities before promotion
-        if: steps.changes.outputs.lambda == 'true' && vars.SYNC_THINGY_RECEIVED_BUS != ''
-        run: uv run --locked python pipeline/deploy/sync_snapshot.py --output sync-evidence/sync-before.json
-
       # First of the uploads, so a run that cannot write it ships nothing.
       # Until the Lambda deploy below, the serving code does not read it.
       - name: Upload keyword index to S3
@@ -554,22 +547,6 @@ jobs:
           LIBRARIAN_BUCKET: weekly-thing-librarian
           LIBRARIAN_CLOUDFORMATION_ROLE_ARN: arn:aws:iam::999153317627:role/weekly-thing-librarian-cloudformation
 
-      - name: Snapshot verified native promotion
-        id: sync_after
-        if: steps.changes.outputs.lambda == 'true' && vars.SYNC_THINGY_RECEIVED_BUS != ''
-        run: |
-          uv run --locked python pipeline/deploy/sync_snapshot.py --output sync-evidence/sync-after.json
-          echo 'ready=true' >> "$GITHUB_OUTPUT"
-
-      - name: Keep metadata-only serving evidence
-        if: steps.sync_after.outputs.ready == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: sync-serving-evidence
-          path: sync-evidence/sync-*.json
-          retention-days: 7
-          if-no-files-found: error
-
       # The one cross-repo push: the topic graph, to the render surface.
       # Everything else the old site handoff shipped is WT Builder's to send.
       # --from-s3 pushes the graph the WT upload built from the embedded
@@ -583,17 +560,3 @@ jobs:
           GITHUB_PAT_TOKEN: ${{ secrets.STUDIO_PAT_TOKEN }}
           GITHUB_REPO_NWO: jthingelstad/weekly.thingelstad.com
           LIBRARIAN_BUCKET: weekly-thing-librarian
-
-  report-serving-arrival:
-    needs: produce
-    if: needs.produce.outputs.sync_evidence == 'true' && vars.SYNC_THINGY_RECEIVED_BUS != ''
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    uses: jthingelstad/thingy.thingelstad.com/.github/workflows/report-sync-receipt.yml@d4c22fe1b0645e7ed36b0999ed88726f32ba6a68
-    with:
-      sender_ref: d4c22fe1b0645e7ed36b0999ed88726f32ba6a68
-      artifact: sync-serving-evidence
-      bus: ${{ vars.SYNC_THINGY_RECEIVED_BUS }}
-      dry_run: false

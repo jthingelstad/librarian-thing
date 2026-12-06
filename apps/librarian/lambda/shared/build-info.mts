@@ -3,8 +3,8 @@
  *
  * `source_revision` is the stack's NativeBuildId (a digest of the two native
  * bundles and the six corpus object versions), and `corpus_versions` is those
- * object versions in the clear, {"artifacts/<name>": "<VersionId>"}. The sync
- * page (sync.thingelstad.xyz) HEADs each corpus object and compares: a
+ * object versions in the clear, {"artifacts/<name>": "<VersionId>"}. A reader
+ * HEADs each corpus object and compares (Sync did until 2026-12-05): a
  * matching version means the running build was deployed against the newest
  * corpus, so what the Librarian holds is what Thingy serves. Both are null
  * where the environment does not carry them (local runs, older stacks).

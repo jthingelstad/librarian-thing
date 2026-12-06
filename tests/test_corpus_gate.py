@@ -376,9 +376,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             "upload_keyword_index.py --upload-staged .candidate", self.steps[upload]["run"]
         )
-        self.assertEqual(
-            self.names.index("Snapshot native serving identities before promotion") + 1, upload
-        )
+        self.assertEqual(self.names[upload - 1], "Refresh AWS credentials (OIDC)")
         self.assertLess(upload, self.names.index("Upload Weekly Thing corpus + graph to S3"))
 
     def test_every_long_step_starts_with_a_fresh_aws_session(self):
@@ -401,15 +399,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(refresh["with"], first["with"], name)
             self.assertEqual(refresh["if"], self.steps[index]["if"], name)
         # One fresh session covers the uploads and the deploy, unconditionally.
-        before = self.steps[
-            self.names.index("Snapshot native serving identities before promotion") - 1
-        ]
+        before = self.steps[self.names.index("Upload keyword index to S3") - 1]
         self.assertEqual(before["name"], "Refresh AWS credentials (OIDC)")
         self.assertEqual(before["with"], first["with"])
         self.assertNotIn("if", before)
         self.assertLess(
             self.names.index("Corpus gate (archive checks on the staged candidates)"),
-            self.names.index("Snapshot native serving identities before promotion"),
+            self.names.index("Upload keyword index to S3"),
         )
 
     def test_the_reference_corpus_is_built_gated_and_uploaded_like_the_others(self):

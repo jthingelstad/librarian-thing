@@ -3,7 +3,7 @@ import test from 'node:test';
 import { buildInfo } from '../dist/shared/build-info.mjs';
 
 // /health says what the deployment was built from: the stack's NativeBuildId
-// and the corpus object versions it was computed over. The sync page
+// and the corpus object versions it was computed over. A reader
 // compares the versions with the objects' current ones to say whether
 // Thingy serves the newest corpus.
 test('buildInfo reports the build id and the corpus versions the stack set', () => {

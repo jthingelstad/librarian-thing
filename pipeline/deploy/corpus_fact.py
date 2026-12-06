@@ -1,8 +1,8 @@
 """The freshness fact each corpus artifact carries as S3 object metadata.
 
-The sync page (sync.thingelstad.xyz) asks "is WT354 in the Librarian yet?"
-and used to have only the artifact's upload time to go on. Each uploader
-now computes, from the corpus it is about to ship, the newest item the
+It answers "is WT354 in the Librarian yet?" from a HEAD, where the
+artifact's upload time alone could not (Sync, retired 2026-12-05, asked it
+first). Each uploader computes, from the corpus it is about to ship, the newest item the
 corpus holds and writes it onto the S3 object as user metadata, next to
 the library fingerprint. A reader HEADs the object and knows what it holds
 without downloading 55 MB of gzip.
