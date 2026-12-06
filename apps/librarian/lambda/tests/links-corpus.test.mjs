@@ -4,10 +4,23 @@
 // source_kind link, and then only it (beside the reference base).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ARCHIVE_TOOLS, argumentProblems, sourceKeyFromChunk } from '../dist/shared/archive-tools.mjs';
+import fs from 'node:fs';
+import {
+  ARCHIVE_TOOLS,
+  THINGY_ARCHIVE_TOOLS,
+  argumentProblems,
+  availableToolSpecs,
+  mcpToolSpecs,
+  sourceKeyFromChunk
+} from '../dist/shared/archive-tools.mjs';
 import { lensSourceId } from '../dist/shared/archive-lens.mjs';
 import { LIBRARIAN_CONTRACT } from '../dist/shared/librarian-contract.mjs';
-import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/tool-door.mjs';
+import {
+  WEB_TOOLS,
+  mcpToolDeclarations,
+  thingyToolDeclarations,
+  validateToolArguments
+} from '../dist/shared/tool-door.mjs';
 import {
   compactSource,
   primeCorpusCachesForTests,
@@ -674,4 +687,132 @@ test('the tool door offers link where a tool reads it, and the contract names it
   assert.ok(filters.sourceKinds.items.enum.includes('link'));
   assert.ok(filters.excludeSourceKinds.items.enum.includes('link'));
   assert.equal(LIBRARIAN_CONTRACT.version, '4.20.0');
+});
+
+// Thingy reads no saved link (Jamie, 2026-12-06: "links.thingelstad.xyz
+// should be in the MCP but not in Thingy"). The MCP keeps every test above
+// (ARCHIVE_TOOLS, over tools/v1); Thingy's chat and its /tools page call
+// THINGY_ARCHIVE_TOOLS, the same tools under the thingy profile.
+const SAVED_LINK_TEXT = /saved|Linking Things|link-<|links\.thingelstad|source_kind link|"weekly_thing","blog","podcast","link"/;
+const LINK_SOURCE_TOOLS_ALL = [
+  'search_archive',
+  'find_evidence',
+  'quote_search',
+  'list_content',
+  'latest_content',
+  'on_this_day',
+  'corpus_stats',
+  'compare_eras',
+  'archive_lens'
+];
+const ARGS = {
+  search_archive: { query: 'kelpforest' },
+  find_evidence: { claims: ['Jamie saved a kelpforest guide'] },
+  quote_search: { phrase: 'kelpforest' },
+  compare_eras: { topic: 'kelpforest', year_a: [2012, 2012], year_b: [2024, 2025] },
+  archive_lens: { topic: 'kelpforest' }
+};
+
+test('Thingy refuses source_kind link in words that point to Linking Things', async () => {
+  primeCorpusCachesForTests(fixtures());
+  for (const tool of [...LINK_SOURCE_TOOLS_ALL, 'find_links', 'media_search', 'top_references', 'archive_gems']) {
+    for (const kind of ['link', 'bookmarks', 'Linking Things']) {
+      const answer = await THINGY_ARCHIVE_TOOLS[tool]({ ...ARGS[tool], source_kind: kind }, CTX);
+      assert.equal(answer.code, 'bad_request', `${tool} ${kind}`);
+      assert.match(
+        answer.error,
+        /^Thingy does not read the links Jamie saved: they live on Linking Things, https:\/\/links\.thingelstad\.xyz\//
+      );
+      assert.match(answer.next, /https:\/\/links\.thingelstad\.xyz\/search\//);
+    }
+  }
+  // The MCP still reads them.
+  for (const tool of LINK_SOURCE_TOOLS_ALL) {
+    const answer = await ARCHIVE_TOOLS[tool]({ ...ARGS[tool], source_kind: 'link' }, CTX);
+    assert.ok(!answer.error, `${tool}: ${JSON.stringify(answer).slice(0, 200)}`);
+  }
+});
+
+test("Thingy resolves no saved link: not by link-<id>, its Linking Things page or the saved page's address", async () => {
+  primeCorpusCachesForTests(fixtures());
+  for (const tool of ['get_source', 'source_neighborhood', 'find_links']) {
+    for (const id of [`link-${SHARED}`, `https://links.thingelstad.xyz/links/${SHARED}/`]) {
+      const answer = await THINGY_ARCHIVE_TOOLS[tool]({ id }, CTX);
+      assert.ok(answer.error, `${tool} ${id}`);
+      assert.match(answer.error, /Linking Things/);
+      assert.equal(JSON.stringify(answer).includes(`link-${SHARED}`), false);
+      const mcp = await ARCHIVE_TOOLS[tool]({ id }, CTX);
+      assert.ok(!mcp.error, `the MCP keeps ${tool} ${id}`);
+    }
+  }
+  for (const tool of ['get_source', 'source_neighborhood']) {
+    const answer = await THINGY_ARCHIVE_TOOLS[tool]({ id: 'https://example.org/kelp' }, { scope: 'weekly_thing' });
+    assert.equal(answer.code, 'not_found', tool);
+    assert.match(answer.error, /^Source not found/);
+    assert.doesNotMatch(JSON.stringify(answer), /saved link|source_kind link|link-/);
+    const mcp = await ARCHIVE_TOOLS[tool]({ id: 'https://example.org/kelp' }, { scope: 'weekly_thing' });
+    assert.equal(mcp.source?.id, `link-${SHARED}`, `the MCP keeps ${tool} by address`);
+  }
+});
+
+test('Thingy results carry no saved_link, shared_in_issues or link entry', async () => {
+  primeCorpusCachesForTests(fixtures());
+  const rows = await THINGY_ARCHIVE_TOOLS.find_links({ limit: 20 }, CTX);
+  assert.ok(rows.results.length >= 2);
+  for (const row of rows.results) assert.equal(row.saved_link, undefined, JSON.stringify(row));
+  const stats = await THINGY_ARCHIVE_TOOLS.corpus_stats({}, CTX);
+  assert.ok(!stats.sources.some((source) => source.source_kind === 'link'));
+  for (const [tool, args] of [
+    ['search_archive', { query: 'kelpforest' }],
+    ['find_evidence', { claims: ['kelpforest'] }],
+    ['latest_content', {}],
+    ['list_content', { topic: 'kelpforest' }],
+    ['source_neighborhood', { id: 'wt-300' }],
+    ['get_source', { id: 'wt-300' }],
+    ['corpus_stats', {}]
+  ]) {
+    const text = JSON.stringify(await THINGY_ARCHIVE_TOOLS[tool](args, CTX));
+    assert.doesNotMatch(text, /"link-[0-9a-f]{12}"|shared_in_issues|saved_link|"source_kind":"link"/, tool);
+  }
+});
+
+test("Thingy's tool specs and /tools declarations never name the saved links; the MCP's keep them", () => {
+  const chat = JSON.stringify(availableToolSpecs());
+  assert.doesNotMatch(chat, SAVED_LINK_TEXT);
+  assert.doesNotMatch(chat, /inputProperties/);
+  const web = thingyToolDeclarations(WEB_TOOLS);
+  assert.deepEqual(
+    web.map((tool) => tool.name),
+    mcpToolDeclarations(WEB_TOOLS).map((tool) => tool.name)
+  );
+  assert.doesNotMatch(JSON.stringify(web), SAVED_LINK_TEXT);
+  // The MCP's arguments are toolSpec's with its own laid over, key order kept.
+  const byName = new Map(mcpToolSpecs().map((entry) => [entry.toolSpec?.name, entry]));
+  for (const tool of mcpToolDeclarations()) {
+    const entry = byName.get(tool.name);
+    const own = entry.mcp?.inputProperties || {};
+    const base = entry.toolSpec.inputSchema.json.properties || {};
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), Object.keys(base), tool.name);
+    for (const [key, value] of Object.entries(tool.inputSchema.properties)) {
+      assert.deepEqual(value, own[key] || base[key], `${tool.name}.${key}`);
+    }
+    if (LINK_SOURCE_TOOLS_ALL.includes(tool.name)) {
+      assert.ok(tool.inputSchema.properties.source_kind.enum.includes('link'), tool.name);
+    }
+  }
+  for (const tool of ['get_source', 'source_neighborhood']) {
+    const id = mcpToolDeclarations([tool])[0].inputSchema.properties.id.description;
+    assert.match(id, /link-<id> for a saved link/, tool);
+  }
+});
+
+test("Thingy's chat and /tools call the Thingy registry; only tools/v1 calls the MCP's", () => {
+  const runtime = fs.readFileSync(new URL('../dist/chat/runtime.mjs', import.meta.url), 'utf8');
+  assert.match(runtime, /const toolHandlers = THINGY_ARCHIVE_TOOLS/);
+  assert.match(runtime, /tools: thingyToolDeclarations\(WEB_TOOLS\)/);
+  // The MCP's registry is called once, by the tools/v1 invoke.
+  const calls = [...runtime.matchAll(/(?<!THINGY_)\bARCHIVE_TOOLS\[name\]/g)];
+  assert.equal(calls.length, 1);
+  assert.match(runtime.slice(calls[0].index, calls[0].index + 200), /handler\(input, \{ scope: 'all' \}\)/);
+  assert.match(runtime.slice(calls[0].index - 600, calls[0].index), /tools_v1/);
 });

@@ -43,7 +43,7 @@ helpers. Both Event and native packages include the `prompts/` directory.
 4. Load the relevant server-side conversation turns and the basic user profile (preferred name, turn count).
 5. Load scoped corpus artifacts from S3 (cached on warm starts).
 6. Run prompt preflight for privacy/scope handling.
-7. Run the Claude agent loop (Anthropic Messages API, streamed) with tool use against the 25-tool `ARCHIVE_TOOLS` registry (`shared/archive-tools.mts`); 21 tools carry published specs (`prompts/tool-specs.json`) and display titles (`prompts/tool-titles.json`); the launch set is served over `tools/v1` to the thingelstad.com MCP and - minus the outbound-network `fetch_page` - over `/tools` for the WebMCP page module. The tool door (`shared/tool-door.mts`) holds what both share: argument validation before quota (`validateToolArguments`) and the result renderer (`renderToolCallResult`: `isError` + `code` on errors, compact JSON cut structurally to `MCP_RESULT_MAX_CHARS` = 48,000; limits live in `TOOL_LIMITS`, which `tests/mcp-conventions.test.mjs` holds to the specs). `/tools` calls go through one audited invoker (`archiveToolInvoker`), with audit rows stamped `surface: 'web'` and `server_version` and no client; tools/v1 writes no audit rows (the MCP keeps its own). Until 2026-12-06 the Librarian's own `/mcp` used the same invoker, with `surface: 'mcp'` rows carrying the OAuth client. The chat loop holds its own calls to the same door rules: `validateToolArguments` refuses an undeclared or out-of-schema argument as a `bad_request` naming `accepted_arguments`, and every `{error}` result reaches the model through `toolErrorRecord` with a `code` and one `next` step (results stay uncapped there; model context is cheap). Four tools are registry-internal with no published spec: `get_issue`, `get_section`, `domain_history`, `list_issues`. All lexical filtering goes through the canonical matcher (`shared/matcher.mts`, spec in [`MATCHER.md`](MATCHER.md)).
+7. Run the Claude agent loop (Anthropic Messages API, streamed) with tool use against the 25-tool `ARCHIVE_TOOLS` registry (`shared/archive-tools.mts`), through `THINGY_ARCHIVE_TOOLS`, the same tools without the saved links of Linking Things (see "Thingy without the saved links" below); 21 tools carry published specs (`prompts/tool-specs.json`) and display titles (`prompts/tool-titles.json`); the launch set is served over `tools/v1` to the thingelstad.com MCP and - minus the outbound-network `fetch_page` - over `/tools` for the WebMCP page module. The tool door (`shared/tool-door.mts`) holds what both share: argument validation before quota (`validateToolArguments`) and the result renderer (`renderToolCallResult`: `isError` + `code` on errors, compact JSON cut structurally to `MCP_RESULT_MAX_CHARS` = 48,000; limits live in `TOOL_LIMITS`, which `tests/mcp-conventions.test.mjs` holds to the specs). `/tools` calls go through one audited invoker (`archiveToolInvoker`), with audit rows stamped `surface: 'web'` and `server_version` and no client; tools/v1 writes no audit rows (the MCP keeps its own). Until 2026-12-06 the Librarian's own `/mcp` used the same invoker, with `surface: 'mcp'` rows carrying the OAuth client. The chat loop holds its own calls to the same door rules: `validateToolArguments` refuses an undeclared or out-of-schema argument as a `bad_request` naming `accepted_arguments`, and every `{error}` result reaches the model through `toolErrorRecord` with a `code` and one `next` step (results stay uncapped there; model context is cheap). Four tools are registry-internal with no published spec: `get_issue`, `get_section`, `domain_history`, `list_issues`. All lexical filtering goes through the canonical matcher (`shared/matcher.mts`, spec in [`MATCHER.md`](MATCHER.md)).
 8. Stream answer deltas, archive-work status, final citations, and the done event's receipt ({duration_ms, total_tokens, tool_steps}, contract 4.8) via SSE; record the turn to DynamoDB; bump the per-user profile counters. A `share_token` in the body (contract 4.7) seeds the context with a shared conversation's active chain - the guest lane and a signed-in first turn both use it, and the reader context marks the seeded turns as another reader's.
 
 The retrieval pipeline lives in `lambda/shared/retrieval.mts`:
@@ -387,6 +387,44 @@ The code is `lambda/shared/tools-v1.mts`, the route glue is in
   default 6,000).
 - Versioning follows `/retrieve`: additions are minor, a breaking change is a
   new path (`/tools/v2`) with both served until the MCP moves.
+
+## Thingy without the saved links (2026-12-06)
+
+The saved links of Linking Things are the thingelstad.com MCP's, not Thingy's
+(Jamie, 2026-12-06: "links.thingelstad.xyz should be in the MCP but not in
+Thingy. Thingy is blog, newsletter, podcast and things I've built. More
+editorial stuff."). They stay in the Librarian; only the caller decides.
+
+- **Two registries, one set of tools.** tools/v1 calls `ARCHIVE_TOOLS` and
+  reads everything, as before. Thingy's chat loop (guest lane included) and
+  the `/tools` page call `THINGY_ARCHIVE_TOOLS`: each tool wrapped to run
+  under `profile: 'thingy'` (`ToolContext`). A call naming `source_kind`
+  link (or `bookmarks`, `linking_things` and the other spellings), or a
+  `link-<id>` or Linking Things page as the `id` of `get_source`,
+  `source_neighborhood` or `find_links`, is a `bad_request` that says the
+  saved links live on Linking Things and names its search. Under the
+  profile a saved page's own address resolves to nothing (`not_found`, no
+  hint about saved links), `find_links` names no `saved_link`, and
+  `corpus_stats` lists no `link` entry.
+- **Two wordings, one spec file.** `prompts/tool-specs.json`'s `toolSpec` is
+  Thingy's and never names the saved links; `mcp.description` and
+  `mcp.inputProperties` (the link-aware `source_kind` and `id` arguments,
+  laid over toolSpec's with key order kept) are the MCP's.
+  `mcpToolDeclarations` (tools/v1) applies them, so the MCP's declarations
+  and fingerprint did not change; `thingyToolDeclarations` (the `/tools`
+  list) does not. Every door validates against the MCP's schema, so a Thingy
+  call naming `link` reaches the refusal in words rather than a bad enum.
+- **The prompts** (`thingy-identity.md`, `agent-system.md`) name the blog and
+  its pages, the Weekly Thing, Another Thing, Things I've built and the
+  reference documents. When a reader asks what Jamie saved or bookmarked,
+  Thingy says those live on Linking Things and links
+  https://links.thingelstad.xyz/search/ (with `?q=`); the web client adds
+  `?ref=thingy-source` itself.
+- `tests/links-corpus.test.mjs` pins both paths, and `scripts/eval-tools.mjs`
+  checks the Thingy path over the real corpora beside the MCP's. No
+  `MCP_SERVER_VERSION` change: the tools the MCP is served are unchanged;
+  `librarian_version`'s `+tools.` fingerprint moves with the prompt files, as
+  always.
 
 ## The retired MCP (2026-12-06)
 

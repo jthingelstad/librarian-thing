@@ -263,8 +263,14 @@ interface ToolArgs {
   text?: unknown;
 }
 
+// Who is calling. The thingelstad.com MCP (tools/v1) reads everything,
+// the saved links of Linking Things included; Thingy (its chat and its
+// /tools page) reads the editorial archive alone (THINGY_ARCHIVE_TOOLS).
+export type ToolProfile = 'mcp' | 'thingy';
+
 interface ToolContext {
   scope?: unknown;
+  profile?: ToolProfile;
 }
 
 interface ToolResult {
@@ -1275,7 +1281,7 @@ function getSourceFormat(value: unknown): GetSourceFormat {
 
 async function toolGetSource(input: ToolArgs = {}, context: ToolContext = {}) {
   const bundle = await findSourceBundle(input, context);
-  if (!bundle) return sourceNotFound(input, 'Source not found.');
+  if (!bundle) return sourceNotFound(input, 'Source not found.', context.profile);
   if ('ambiguous' in bundle) return ambiguousSource(bundle);
   const format = getSourceFormat(input.format);
   const { kind, record, chunks, links } = bundle;
@@ -1609,7 +1615,7 @@ function blankFilter(input: ToolArgs, keys: Array<keyof ToolArgs>) {
     : null;
 }
 
-async function toolFindLinks(input: ToolArgs = {}, { scope }: ToolContext = {}) {
+async function toolFindLinks(input: ToolArgs = {}, { scope, profile }: ToolContext = {}) {
   const blank = blankFilter(input, ['url', 'id', 'domain', 'topic']);
   if (blank) return blank;
   const domain = normalizedDomain(input.domain || '');
@@ -1632,7 +1638,7 @@ async function toolFindLinks(input: ToolArgs = {}, { scope }: ToolContext = {}) 
   // id: every link in one source, in the order it carries them (the
   // complete list source_neighborhood and get_source point to).
   const hasId = input.id !== undefined && input.id !== null && String(input.id).trim() !== '';
-  const inSource = hasId ? await findSourceBundle({ id: input.id }, { scope }) : null;
+  const inSource = hasId ? await findSourceBundle({ id: input.id }, { scope, profile }) : null;
   if (hasId && !inSource) return { error: 'Source not found in the active source scope.' };
   if (inSource && 'ambiguous' in inSource) return ambiguousSource(inSource);
   // An id and a source_kind that disagree can only answer 0 (QA2 links
@@ -1699,7 +1705,7 @@ async function toolFindLinks(input: ToolArgs = {}, { scope }: ToolContext = {}) 
     const sourceUrl =
       link.source_url || (link.issue_number ? `/archive/${link.issue_number}/` : link.post_url || link.url);
     const id = linkSourceId(link);
-    const saved = savedLinkOf(link);
+    const saved = profile === 'thingy' ? '' : savedLinkOf(link);
     return {
       ...(id ? { id } : {}),
       // The saved link (Linking Things) this link is, or whose page it links:
@@ -2500,11 +2506,13 @@ function recordLookup(corpus: Corpus, kind: string) {
 
 async function findSourceBundle(
   rawInput: ToolArgs = {},
-  { scope }: ToolContext = {}
+  { scope, profile }: ToolContext = {}
 ): Promise<SourceBundle | { ambiguous: ArchiveRecord[] } | null> {
   const input = canonicalSourceInput(rawInput);
+  // Thingy reads no saved link, by id or by the address of its page.
+  const savedLinks = profile !== 'thingy';
   if (String(input.id || '').startsWith('doc-')) return documentBundle(await loadCorpus('reference'), input);
-  if (String(input.id || '').startsWith('link-')) return linkBundle(input);
+  if (String(input.id || '').startsWith('link-')) return savedLinks ? linkBundle(input) : null;
   const requestedKind = inferSourceKindFromInput(input);
   const kinds: string[] = scopeKinds(scope).filter((kind) => !requestedKind || kind === requestedKind);
   for (const kind of kinds) {
@@ -2525,7 +2533,7 @@ async function findSourceBundle(
   if (!url) return null;
   // A document's own url, if it has one; else the address of a page Jamie
   // saved on Linking Things, matched as links_get matches it (MCP 2.13.0).
-  return documentBundle(await loadCorpus('reference'), input) || savedLinkBundle(String(url));
+  return documentBundle(await loadCorpus('reference'), input) || (savedLinks ? savedLinkBundle(String(url)) : null);
 }
 
 async function savedLinkBundle(url: string): Promise<SourceBundle | null> {
@@ -2534,10 +2542,16 @@ async function savedLinkBundle(url: string): Promise<SourceBundle | null> {
 }
 
 // A url no source and no saved link answers: say where else a saved link
-// might be found.
-function sourceNotFound(rawInput: ToolArgs, error: string) {
+// might be found. Thingy's search has none to offer.
+function sourceNotFound(rawInput: ToolArgs, error: string, profile?: ToolProfile) {
   const input = canonicalSourceInput(rawInput);
   if (!(input.url || input.permalink)) return { error };
+  if (profile === 'thingy') {
+    return {
+      error: `${error} No archive source has this address, as published or normalised (scheme, www, trailing slash, fragment and tracking parameters ignored).`,
+      code: 'not_found'
+    };
+  }
   return {
     error: `${error} No archive source or saved link has this address, as saved or normalised (scheme, www, trailing slash, fragment and tracking parameters ignored).`,
     code: 'not_found',
@@ -2665,7 +2679,7 @@ function datedChunk(chunk: ArchiveRecord) {
   return Boolean(recordYear(chunk));
 }
 
-async function toolCorpusStats(input: ToolArgs = {}, { scope }: ToolContext = {}) {
+async function toolCorpusStats(input: ToolArgs = {}, { scope, profile }: ToolContext = {}) {
   const requestedSource = normalizeSourceKind(input.source_kind || input.source || '');
   const [statsStartYear, statsEndYear] = parseYearRange(input.year_range || input.year);
   const listLimit = toolLimit('corpus_stats', input);
@@ -2844,12 +2858,14 @@ async function toolCorpusStats(input: ToolArgs = {}, { scope }: ToolContext = {}
     const reference = referenceStats(await loadCorpus('reference'));
     if (reference) sources.push(reference);
     // The saved links, named and not counted: counting them loads the
-    // links corpus, which only a call naming source_kind link does.
-    sources.push({
-      source_kind: LINK_KIND,
-      searched_by_default: false,
-      hint: 'Linking Things, every public link Jamie has saved: pass source_kind link for its counts by the year each was saved, by kind and by host. No search reads saved links unless it names source_kind link.'
-    });
+    // links corpus, which only a call naming source_kind link does. Thingy
+    // does not read them, so its inventory does not name them.
+    if (profile !== 'thingy')
+      sources.push({
+        source_kind: LINK_KIND,
+        searched_by_default: false,
+        hint: 'Linking Things, every public link Jamie has saved: pass source_kind link for its counts by the year each was saved, by kind and by host. No search reads saved links unless it names source_kind link.'
+      });
   }
   return compactLensPayload(
     markTruncated(
@@ -3963,9 +3979,9 @@ function scoreRelatedSource(base: RelatedTerms, baseKind: unknown, candidate: Ar
 // how many there are, and find_links id pages through all of a source's.
 const NEIGHBORHOOD_LINKS = 30;
 
-async function toolSourceNeighborhood(input: ToolArgs = {}, { scope }: ToolContext = {}) {
-  const bundle = await findSourceBundle(input, { scope });
-  if (!bundle) return sourceNotFound(input, 'Source not found in the active source scope.');
+async function toolSourceNeighborhood(input: ToolArgs = {}, { scope, profile }: ToolContext = {}) {
+  const bundle = await findSourceBundle(input, { scope, profile });
+  if (!bundle) return sourceNotFound(input, 'Source not found in the active source scope.', profile);
   if ('ambiguous' in bundle) return ambiguousSource(bundle);
   const allLinks = await linkRecords(scope);
   const incoming = allLinks.filter(
@@ -5755,6 +5771,42 @@ export const ARCHIVE_TOOLS = Object.fromEntries(
   Object.entries(TOOL_HANDLERS).map(([name, handler]) => [name, withAppliedEcho(name, handler as ToolHandler)])
 ) as { [K in keyof typeof TOOL_HANDLERS]: ToolHandler };
 
+// Thingy is the blog, the newsletter, the podcast and Things I've built
+// (Jamie, 2026-12-06: "links.thingelstad.xyz should be in the MCP but not
+// in Thingy. Thingy is blog, newsletter, podcast and things I've built. More
+// editorial stuff."). The saved links of Linking Things stay in the
+// Librarian for the thingelstad.com MCP, which calls ARCHIVE_TOOLS over
+// tools/v1; Thingy's chat and its /tools page call these. Each is the same
+// tool under the thingy profile: a call naming source_kind link, or a saved
+// link's id or Linking Things page, is refused in words that point the
+// reader to Linking Things; a saved page's own address resolves to nothing;
+// find_links names no saved_link; and corpus_stats lists no link entry.
+export const LINKING_THINGS_URL = 'https://links.thingelstad.xyz/';
+export const LINKING_THINGS_SEARCH_URL = 'https://links.thingelstad.xyz/search/';
+const NOT_IN_THINGY = `Thingy does not read the links Jamie saved: they live on Linking Things, ${LINKING_THINGS_URL}, which has its own search (${LINKING_THINGS_SEARCH_URL}).`;
+const NOT_IN_THINGY_NEXT = `Point the reader to Linking Things (${LINKING_THINGS_SEARCH_URL}); the archive here is the Weekly Thing, the blog, the podcast and Things I've built.`;
+
+function savedLinkArgument(name: string, input: ToolArgs) {
+  for (const value of [input.source_kind, input.source]) {
+    if (present(value) && normalizeSourceKind(value) === LINK_KIND) return true;
+  }
+  if (!['get_source', 'source_neighborhood', 'find_links'].includes(name) || !present(input.id)) return false;
+  return String(canonicalSourceInput({ id: input.id }).id || '').startsWith('link-');
+}
+
+function forThingy(name: string, handler: ToolHandler): ToolHandler {
+  return async (input: ToolArgs = {}, context: ToolContext = {}) => {
+    if (input && typeof input === 'object' && savedLinkArgument(name, input)) {
+      return { error: NOT_IN_THINGY, code: 'bad_request', next: NOT_IN_THINGY_NEXT };
+    }
+    return handler(input, { ...context, profile: 'thingy' });
+  };
+}
+
+export const THINGY_ARCHIVE_TOOLS = Object.fromEntries(
+  Object.entries(ARCHIVE_TOOLS).map(([name, handler]) => [name, forThingy(name, handler)])
+) as typeof ARCHIVE_TOOLS;
+
 export function toolSpecs() {
   return loadToolSpecs();
 }
@@ -5766,7 +5818,9 @@ function offeredToolSpecs() {
 }
 
 // What the chat binds: Bedrock's Converse takes toolSpec and cachePoint
-// entries and nothing else, so the mcp block comes off.
+// entries and nothing else, so the mcp block comes off. toolSpec is
+// Thingy's wording and never names the saved links; the MCP's own (with
+// mcp.inputProperties) does.
 export function availableToolSpecs() {
   return offeredToolSpecs().map((entry) => {
     const bound = { ...entry };

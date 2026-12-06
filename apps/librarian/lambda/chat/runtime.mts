@@ -27,6 +27,7 @@ import { generateWelcomeSet } from '../shared/archive-experience.mjs';
 import { readReaderWelcomeSet, refreshReaderWelcomeSet, welcomeSetFresh } from '../shared/welcome-store.mjs';
 import {
   ARCHIVE_TOOLS,
+  THINGY_ARCHIVE_TOOLS,
   availableToolSpecs,
   collectToolCitations,
   weeklyIssueCatalog
@@ -74,7 +75,7 @@ import {
   MCP_RESULT_MAX_CHARS,
   VIEW_PHOTO_TOOL,
   WEB_TOOLS,
-  mcpToolDeclarations,
+  thingyToolDeclarations,
   invalidArgumentsRecord,
   invalidArgumentsResult,
   renderToolCallResult,
@@ -582,7 +583,8 @@ async function streamAgentAnswer(
   const maxTurns = Number(process.env.MAX_TOOL_TURNS || DEFAULT_MAX_TOOL_TURNS);
   const turnLimit = maxTurns;
   type ToolHandler = (input?: JsonRecord, context?: JsonRecord) => unknown | Promise<unknown>;
-  const toolHandlers = ARCHIVE_TOOLS as Record<string, ToolHandler>;
+  // Thingy's registry: the archive without the saved links of Linking Things.
+  const toolHandlers = THINGY_ARCHIVE_TOOLS as Record<string, ToolHandler>;
   const allowedToolNames = Array.isArray(options.toolNames) ? new Set(options.toolNames.map(String)) : null;
   const activeTools = anthropicTools(
     (availableToolSpecs() as Array<{ toolSpec?: { name?: string } }>).filter(
@@ -873,7 +875,10 @@ function archiveToolInvoker({
   surface: 'web';
 }) {
   return async (name: string, input: JsonRecord) => {
-    const handler = (ARCHIVE_TOOLS as Record<string, (input?: JsonRecord, context?: JsonRecord) => unknown>)[name];
+    // Thingy's page tools read what Thingy's chat reads: no saved links.
+    const handler = (THINGY_ARCHIVE_TOOLS as Record<string, (input?: JsonRecord, context?: JsonRecord) => unknown>)[
+      name
+    ];
     if (!handler) throw new Error(`Unknown tool: ${name}`);
     const auditName = name;
     const toolStart = performance.now();
@@ -986,7 +991,7 @@ async function handleWebToolsRoute({
     .trim()
     .toLowerCase();
   if (action === 'list') {
-    finish(200, { tools: mcpToolDeclarations(WEB_TOOLS), server_version: serverVersion() });
+    finish(200, { tools: thingyToolDeclarations(WEB_TOOLS), server_version: serverVersion() });
     return;
   }
   if (action !== 'call') {
@@ -1607,6 +1612,7 @@ export async function handleStreamRequest(
           return;
         }
       }
+      // The MCP reads everything, the saved links of Linking Things included.
       const invoke = async (name: string, input: JsonRecord) => {
         const handler = (ARCHIVE_TOOLS as Record<string, (input?: JsonRecord, context?: JsonRecord) => unknown>)[name];
         if (!handler) throw new Error(`Unknown tool: ${name}`);
