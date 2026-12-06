@@ -3,17 +3,15 @@ import test from 'node:test';
 import {
   quotaMaxForEntitlements,
   DEFAULT_CHAT_DAILY_QUOTA,
-  DEFAULT_MCP_DAILY_QUOTA,
   chatDailyQuota,
-  mcpDailyQuota,
   quotaKey,
   utcDayBucket
 } from '../dist/shared/quota.mjs';
 
 test('quota keys are independent per surface and per day', () => {
   assert.equal(quotaKey('chat', 'abc', '2026-08-29'), 'quota#chat#abc#2026-08-29');
-  assert.equal(quotaKey('mcp', 'abc', '2026-08-29'), 'quota#mcp#abc#2026-08-29');
-  assert.notEqual(quotaKey('chat', 'abc', '2026-08-29'), quotaKey('mcp', 'abc', '2026-08-29'));
+  assert.equal(quotaKey('web_tools', 'abc', '2026-08-29'), 'quota#web_tools#abc#2026-08-29');
+  assert.notEqual(quotaKey('chat', 'abc', '2026-08-29'), quotaKey('web_tools', 'abc', '2026-08-29'));
   assert.notEqual(quotaKey('chat', 'abc', '2026-08-29'), quotaKey('chat', 'abc', '2026-08-30'));
 });
 
@@ -24,9 +22,7 @@ test('utcDayBucket is a UTC calendar date', () => {
 
 test('quota envs fall back to sane defaults', () => {
   delete process.env.CHAT_DAILY_QUOTA;
-  delete process.env.MCP_DAILY_QUOTA;
   assert.equal(chatDailyQuota(), DEFAULT_CHAT_DAILY_QUOTA);
-  assert.equal(mcpDailyQuota(), DEFAULT_MCP_DAILY_QUOTA);
   process.env.CHAT_DAILY_QUOTA = '10';
   assert.equal(chatDailyQuota(), 10);
   process.env.CHAT_DAILY_QUOTA = '-3';

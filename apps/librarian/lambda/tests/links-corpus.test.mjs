@@ -7,8 +7,7 @@ import test from 'node:test';
 import { ARCHIVE_TOOLS, argumentProblems, sourceKeyFromChunk } from '../dist/shared/archive-tools.mjs';
 import { lensSourceId } from '../dist/shared/archive-lens.mjs';
 import { LIBRARIAN_CONTRACT } from '../dist/shared/librarian-contract.mjs';
-import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/mcp.mjs';
-import { parseResourceUri, sourceMarkdown } from '../dist/shared/mcp-resources.mjs';
+import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/tool-door.mjs';
 import {
   compactSource,
   primeCorpusCachesForTests,
@@ -654,7 +653,7 @@ test('without a links corpus, source_kind link answers empty, never an error', a
   assert.ok(missing.error);
 });
 
-test('the MCP surface offers link where a tool reads it, and the contract names it', () => {
+test('the tool door offers link where a tool reads it, and the contract names it', () => {
   const reading = new Set([
     'search_archive',
     'find_evidence',
@@ -674,28 +673,5 @@ test('the MCP surface offers link where a tool reads it, and the contract names 
   const filters = LIBRARIAN_CONTRACT.endpoints['/retrieve'].request.properties.filters.properties;
   assert.ok(filters.sourceKinds.items.enum.includes('link'));
   assert.ok(filters.excludeSourceKinds.items.enum.includes('link'));
-  assert.equal(LIBRARIAN_CONTRACT.version, '4.19.0');
-});
-
-test('librarian://link/{id} reads one saved link as markdown', () => {
-  assert.deepEqual(parseResourceUri(`librarian://link/${SHARED}`), {
-    uri: `librarian://link/${SHARED}`,
-    kind: 'link',
-    value: SHARED
-  });
-  assert.equal(parseResourceUri('librarian://link/not-an-id'), null);
-  const markdown = sourceMarkdown({
-    id: `link-${SHARED}`,
-    source_kind: 'link',
-    subject: 'Kelp forests of Monterey Bay',
-    publish_date: '2012-10-23',
-    url: `https://links.thingelstad.xyz/links/${SHARED}/`,
-    link_url: 'https://example.org/kelp',
-    shared_in_issues: [300],
-    body: 'Kelp forests of Monterey Bay'
-  });
-  assert.match(markdown, /- Saved: 2012-10-23/);
-  assert.match(markdown, /- Saved page: https:\/\/example\.org\/kelp/);
-  assert.match(markdown, /- Shared in: WT300/);
-  assert.doesNotMatch(markdown, /Published/);
+  assert.equal(LIBRARIAN_CONTRACT.version, '4.20.0');
 });

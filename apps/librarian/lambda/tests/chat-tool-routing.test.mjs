@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { availableToolSpecs } from '../dist/shared/archive-tools.mjs';
-import { invalidArgumentsRecord, toolErrorRecord, validateToolArguments } from '../dist/shared/mcp.mjs';
+import { invalidArgumentsRecord, toolErrorRecord, validateToolArguments } from '../dist/shared/tool-door.mjs';
 
 const systemPrompt = readFileSync(new URL('../prompts/agent-system.md', import.meta.url), 'utf8');
 

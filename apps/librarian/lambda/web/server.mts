@@ -18,8 +18,8 @@ type Archive = (request: LibrarianHttpEvent, stream: Stream, context: Context) =
  * HEAD with no Authorization, Cookie, Origin or query string, answered
  * without Set-Cookie. The edge cache key holds none of the cookie, the
  * query or Origin, and CORS answers vary by Origin, so any of those keeps
- * the response out of every cache. The public identity page, favicon
- * redirects and OAuth metadata are the routes that ask to be cached.
+ * the response out of every cache. The public pointer page at / and the
+ * favicon redirects are the routes that ask to be cached.
  */
 export function responseCacheControl(request: Request, response: Response) {
   const routeValue = response.headers.get('cache-control');

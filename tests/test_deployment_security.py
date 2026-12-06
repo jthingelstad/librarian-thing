@@ -289,7 +289,7 @@ def test_digest_handled_failure_still_feeds_the_subscribe_failures_metric():
     assert transformation["MetricName"] == "LibrarianSubscribeFailures"
 
 
-def test_only_the_authorize_policy_forwards_a_cookie_and_only_thingy_email():
+def test_no_request_policy_forwards_a_cookie():
     template = yaml.load(
         (ROOT / "apps/librarian/infra/cloudformation.yaml").read_text(), Loader=yaml.BaseLoader
     )
@@ -298,18 +298,16 @@ def test_only_the_authorize_policy_forwards_a_cookie_and_only_thingy_email():
         for name, resource in template["Resources"].items()
         if resource["Type"] == "AWS::CloudFront::OriginRequestPolicy"
     }
-    authorize = policies.pop("NativeAuthorizeRequestPolicy")
-    # The /authorize sign-in page prefills from thingy_email; the web session
-    # cookie (__Host-thingy_session) must never reach librarian.thingelstad.com.
-    assert authorize["CookiesConfig"] == {
-        "CookieBehavior": "whitelist",
-        "Cookies": ["thingy_email"],
-    }
-    external = policies["NativeExternalRequestPolicy"]
-    assert authorize["HeadersConfig"] == external["HeadersConfig"]
-    assert authorize["QueryStringsConfig"] == external["QueryStringsConfig"]
+    # The /authorize policy forwarded thingy_email until the Librarian's own
+    # MCP retired (2026-12-06). No cookie reaches librarian.thingelstad.com
+    # now, the web session cookie (__Host-thingy_session) least of all.
+    assert set(policies) == {"NativeExternalRequestPolicy"}
     for config in policies.values():
         assert config["CookiesConfig"] == {"CookieBehavior": "none"}
+    # The MCP protocol headers went with the MCP.
+    headers = policies["NativeExternalRequestPolicy"]["HeadersConfig"]["Headers"]
+    assert "MCP-Protocol-Version" not in headers
+    assert "Mcp-Session-Id" not in headers
     caches = [
         resource["Properties"]["CachePolicyConfig"]
         for resource in template["Resources"].values()
@@ -365,7 +363,6 @@ def test_eval_failures_still_reach_the_dlq_and_sign_in_is_the_one_alarm():
 # rules over to the template.
 DOOR = [
     "LibrarianDistribution",
-    "McpChallengeHeaders",
     "LibrarianAccessLogGroup",
     "LibrarianAccessLogSource",
     "LibrarianAccessLogDestination",
@@ -392,7 +389,7 @@ def test_the_door_is_retained_and_keeps_the_shared_web_acl():
     assert "E18I2CIBERFMB7" not in text
 
 
-def test_the_door_routes_to_the_native_endpoints_and_authorize_comes_first():
+def test_the_door_routes_to_the_native_endpoints_and_the_retired_mcp_to_the_auth_door():
     _, resources = librarian_template()
     config = resources["LibrarianDistribution"]["Properties"]["DistributionConfig"]
     origins = {origin["Id"]: origin for origin in config["Origins"]}
@@ -402,26 +399,18 @@ def test_the_door_routes_to_the_native_endpoints_and_authorize_comes_first():
         assert origin["OriginAccessControlId"] == "NativeExternalOriginAccess.Id"
     default = config["DefaultCacheBehavior"]
     behaviors = config["CacheBehaviors"]
-    # /authorize is first so no wider pattern ever claims it. /tools stays off
-    # this door, and retired routes (curiosity map, 2026-08) have no behavior.
-    assert [b["PathPattern"] for b in behaviors] == [
-        "/authorize",
-        "/chat",
-        "/welcome",
-        "/feedback",
-        "/retrieve",
-        "/mcp",
-    ]
-    authorize, *rest = behaviors
-    assert authorize["TargetOriginId"] == AUTH_ORIGIN
-    assert authorize["OriginRequestPolicyId"] == "NativeAuthorizeRequestPolicy.Id"
-    assert authorize["FunctionAssociations"] == default["FunctionAssociations"]
-    # Only /authorize forwards a cookie (thingy_email); the default and every
-    # other behavior use the cookie-free request policy.
-    for behavior in [default, *rest]:
+    # /tools and /tools/v1 stay off this door, and retired routes (curiosity
+    # map, 2026-08; /mcp and /authorize, 2026-12-06) have no behavior: the
+    # old MCP addresses fall to the default, the auth door, which answers
+    # that the MCP moved.
+    assert [b["PathPattern"] for b in behaviors] == ["/chat", "/welcome", "/feedback", "/retrieve"]
+    assert default["TargetOriginId"] == AUTH_ORIGIN
+    assert "FunctionAssociations" not in default
+    for behavior in [default, *behaviors]:
         assert behavior["OriginRequestPolicyId"] == "NativeExternalRequestPolicy.Id"
-    # The auth origin compresses; the archive never does, so SSE on /chat and
-    # /mcp is never buffered.
+        assert "ResponseHeadersPolicyId" not in behavior
+    # The auth origin compresses; the archive never does, so SSE on /chat is
+    # never buffered.
     for behavior in [default, *behaviors]:
         auth = behavior["TargetOriginId"] == AUTH_ORIGIN
         assert behavior["Compress"] == ("true" if auth else "false")
@@ -429,25 +418,17 @@ def test_the_door_routes_to_the_native_endpoints_and_authorize_comes_first():
             "NativeCompressedCachePolicy.Id" if auth else "NativeExternalCachePolicy.Id"
         )
         assert behavior["ViewerProtocolPolicy"] == "https-only"
-    assert [b["PathPattern"] for b in rest if b["TargetOriginId"] != ARCHIVE_ORIGIN] == []
-    # Only /mcp restores the OAuth challenge header.
-    assert [b["PathPattern"] for b in [default, *behaviors] if "ResponseHeadersPolicyId" in b] == [
-        "/mcp"
-    ]
-    assert behaviors[-1]["ResponseHeadersPolicyId"] == "McpChallengeHeaders"
+    assert [b["PathPattern"] for b in behaviors if b["TargetOriginId"] != ARCHIVE_ORIGIN] == []
 
 
-def test_mcp_challenge_names_the_protected_resource_and_never_overrides():
+def test_the_mcp_challenge_policy_and_oauth_function_are_gone():
     _, resources = librarian_template()
-    config = resources["McpChallengeHeaders"]["Properties"]["ResponseHeadersPolicyConfig"]
-    assert set(config) == {"Name", "Comment", "CustomHeadersConfig"}
-    [header] = config["CustomHeadersConfig"]["Items"]
-    assert header["Header"] == "WWW-Authenticate"
-    assert header["Value"] == (
-        'Bearer resource_metadata="https://librarian.thingelstad.com'
-        '/.well-known/oauth-protected-resource"'
-    )
-    assert header["Override"] == "false"
+    assert "McpChallengeHeaders" not in resources
+    assert "NativeAuthorizeRequestPolicy" not in resources
+    assert "NativeOAuthQueryFunction" not in resources
+    kinds = {resource["Type"] for resource in resources.values()}
+    assert "AWS::CloudFront::ResponseHeadersPolicy" not in kinds
+    assert "AWS::CloudFront::Function" not in kinds
 
 
 def test_door_access_log_records_no_client_ip_query_or_path():

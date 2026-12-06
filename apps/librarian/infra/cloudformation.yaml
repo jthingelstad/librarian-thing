@@ -83,8 +83,8 @@ Parameters:
     Description: >-
       Turnstile mode for the Weekly Thing website's forms (every /auth source
       but thingy). Enforce refuses a missing or failed token; observe records
-      and lets everything through. Thingy sign-in and the MCP email step keep
-      the observe default in shared/turnstile.mts. Enforced 2026-10-20.
+      and lets everything through. Thingy sign-in keeps the observe default in
+      shared/turnstile.mts. Enforced 2026-10-20.
   ThingyMagicLinkFromEmail:
     Type: String
     Default: thingy@thingelstad.com
@@ -738,13 +738,13 @@ Resources:
 
   # The one alarm in this stack (Jamie, 2026-11-03: "add a Librarian sign-in
   # failure alarm"). Members sign in to Thingy and Release Notes through
-  # web-auth's /auth and to the MCP connector through its /authorize pages,
-  # and every step that fails on our side answers a 5xx: the Buttondown lookup
-  # when the link or code is asked for or redeemed (502; /authorize renders its
-  # page with a 502), the sign-in email send, the runtime secret (503) and
-  # anything unhandled (500). Refusals that are correct (not subscribed, bad
-  # link or code, Turnstile, rate limits) are 4xx, or a 200 page on
-  # /authorize, and never count. One metric, AWS-vended,
+  # web-auth's /auth, and every step that fails on our side answers a 5xx:
+  # the Buttondown lookup when the link or code is asked for or redeemed
+  # (502), the sign-in email send, the runtime secret (503) and anything
+  # unhandled (500). Refusals that are correct (not subscribed, bad link or
+  # code, Turnstile, rate limits) are 4xx and never count. (The MCP
+  # connector's /authorize pages signed in here too until the Librarian's
+  # own MCP retired on 2026-12-06.) One metric, AWS-vended,
   # so the alarm costs one free-tier alarm metric and no filter. Two of the
   # last twelve five-minute windows with a 5xx: one reader's failed attempt,
   # retries included, does not page; an outage, or two people, does. No
@@ -754,7 +754,7 @@ Resources:
     Condition: NativeWebActive
     Properties:
       AlarmName: !Sub '${AWS::StackName}-sign-in-failures'
-      AlarmDescription: Librarian web-auth answered 5xx in two five-minute windows within an hour - members may be unable to sign in to Thingy, the MCP connector or Release Notes.
+      AlarmDescription: Librarian web-auth answered 5xx in two five-minute windows within an hour - members may be unable to sign in to Thingy or Release Notes.
       Namespace: AWS/Lambda/Web
       MetricName: HTTPResponseStatusClass5XX
       Dimensions:
@@ -818,7 +818,7 @@ Resources:
     Condition: NativeWebActive
     Properties:
       LogGroupName: !Ref NativeAuthLogs
-      FilterPattern: '?"buttondown_lookup_failed" ?"buttondown_subscriber_create_failed" ?"auth_refresh_reverify_failed" ?"oauth_authorize_buttondown_lookup_failed"'
+      FilterPattern: '?"buttondown_lookup_failed" ?"buttondown_subscriber_create_failed" ?"auth_refresh_reverify_failed"'
       MetricTransformations:
         - MetricName: LibrarianButtondownFailures
           MetricNamespace: WeeklyThingLibrarian
@@ -846,8 +846,7 @@ Resources:
           HeadersConfig: { HeaderBehavior: whitelist, Headers: [Authorization] }
           CookiesConfig: { CookieBehavior: none }
           QueryStringsConfig: { QueryStringBehavior: none }
-  # The auth origin's behaviors (the default and /authorize) compress at the
-  # edge: CloudFront compresses only when the cache policy normalizes
+  # The auth origin's behavior (the default) compresses at the edge: CloudFront compresses only when the cache policy normalizes
   # Accept-Encoding. The archive behaviors keep the policy above with
   # compression off, so /chat's SSE is never buffered for compression.
   NativeCompressedCachePolicy:
@@ -873,62 +872,24 @@ Resources:
         Name: librarian-native-external
         HeadersConfig:
           HeaderBehavior: whitelist
-          Headers: [Origin, Content-Type, Accept, User-Agent, CloudFront-Viewer-Address, X-Librarian-Contract-Version, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
+          Headers: [Origin, Content-Type, Accept, User-Agent, CloudFront-Viewer-Address, X-Librarian-Contract-Version, Last-Event-ID]
         CookiesConfig: { CookieBehavior: none }
         QueryStringsConfig: { QueryStringBehavior: all }
-  # The /authorize behavior alone: the external policy plus the one cookie the
-  # sign-in page reads (the remembered, verified email). Forwarding a cookie is
-  # also what lets the consent response's Set-Cookie reach the browser.
-  NativeAuthorizeRequestPolicy:
-    Type: AWS::CloudFront::OriginRequestPolicy
-    Properties:
-      OriginRequestPolicyConfig:
-        Name: librarian-native-authorize
-        HeadersConfig:
-          HeaderBehavior: whitelist
-          Headers: [Origin, Content-Type, Accept, User-Agent, CloudFront-Viewer-Address, X-Librarian-Contract-Version, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
-        CookiesConfig: { CookieBehavior: whitelist, Cookies: [thingy_email] }
-        QueryStringsConfig: { QueryStringBehavior: all }
-  NativeOAuthQueryFunction:
-    Type: AWS::CloudFront::Function
-    Properties:
-      Name: librarian-native-oauth-query
-      AutoPublish: true
-      FunctionConfig:
-        Comment: Normalize OAuth query spaces before native origin signing
-        Runtime: cloudfront-js-2.0
-      FunctionCode: |
-        function handler(event) {
-          var request = event.request;
-          if (request.uri !== "/authorize") return request;
-          var query = [];
-          var changed = false;
-          Object.keys(request.querystring).forEach(function (key) {
-            var field = request.querystring[key];
-            var values = field.multiValue || [field];
-            var name = key.replace(/\+/g, '%20');
-            if (name !== key) changed = true;
-            values.forEach(function (entry) {
-              var value = entry.value.replace(/\+/g, '%20');
-              if (value !== entry.value) changed = true;
-              query.push(name + '=' + value);
-            });
-          });
-          if (changed) request.querystring = query.join('&');
-          return request;
-        }
 
-  # librarian.thingelstad.com, the door MCP clients, WT Builder and Thingy's
-  # OAuth use. It was made by hand in 2026-08 and kept by a release script
-  # (front-door.mjs) until 2026-11-02, when it, its /mcp headers policy and its
-  # access log were imported into this stack unchanged (Jamie: "If you think we
-  # should lets make that happen"). Everything is Retain: deleting the stack or
-  # turning NativeWebEnabled off leaves the hostname serving. The origin ids
-  # keep their pre-native names; renaming one is a normal update.
-  # The auth origin's behaviors (the default and /authorize) compress; the
-  # archive behaviors never do, so /chat's and /mcp's SSE is never buffered.
-  # /authorize alone forwards the thingy_email cookie. /tools is deliberately
-  # not routed here, and retired routes (/curiosity-map) have no behavior.
+  # librarian.thingelstad.com, the door WT Builder and Thingy use. It was made
+  # by hand in 2026-08 and kept by a release script (front-door.mjs) until
+  # 2026-11-02, when it, its /mcp headers policy and its access log were
+  # imported into this stack unchanged (Jamie: "If you think we should lets
+  # make that happen"). Everything is Retain: deleting the stack or turning
+  # NativeWebEnabled off leaves the hostname serving. The origin ids keep their
+  # pre-native names; renaming one is a normal update.
+  # The auth origin's behavior (the default) compresses; the archive behaviors
+  # never do, so /chat's SSE is never buffered. /tools and /tools/v1 are
+  # deliberately not routed here, and retired routes (/curiosity-map) have no
+  # behavior. The Librarian's own MCP retired on 2026-12-06: its /mcp and
+  # /authorize behaviors went, so those paths reach the default (the auth
+  # door), which answers that the MCP moved to mcp.thingelstad.com, never with
+  # a redirect (auth/mcp-moved.mts).
   LibrarianDistribution:
     Type: AWS::CloudFront::Distribution
     Condition: NativeWebActive
@@ -977,21 +938,7 @@ Resources:
           Compress: true
           CachePolicyId: !GetAtt NativeCompressedCachePolicy.Id
           OriginRequestPolicyId: !GetAtt NativeExternalRequestPolicy.Id
-          FunctionAssociations:
-            - EventType: viewer-request
-              FunctionARN: !GetAtt NativeOAuthQueryFunction.FunctionMetadata.FunctionARN
         CacheBehaviors:
-          - PathPattern: /authorize
-            TargetOriginId: LibrarianApiGatewayOrigin
-            ViewerProtocolPolicy: https-only
-            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
-            CachedMethods: [GET, HEAD, OPTIONS]
-            Compress: true
-            CachePolicyId: !GetAtt NativeCompressedCachePolicy.Id
-            OriginRequestPolicyId: !GetAtt NativeAuthorizeRequestPolicy.Id
-            FunctionAssociations:
-              - EventType: viewer-request
-                FunctionARN: !GetAtt NativeOAuthQueryFunction.FunctionMetadata.FunctionARN
           - PathPattern: /chat
             TargetOriginId: LibrarianStreamFunctionUrlOrigin
             ViewerProtocolPolicy: https-only
@@ -1024,32 +971,6 @@ Resources:
             Compress: false
             CachePolicyId: !GetAtt NativeExternalCachePolicy.Id
             OriginRequestPolicyId: !GetAtt NativeExternalRequestPolicy.Id
-          - PathPattern: /mcp
-            TargetOriginId: LibrarianStreamFunctionUrlOrigin
-            ViewerProtocolPolicy: https-only
-            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
-            CachedMethods: [GET, HEAD, OPTIONS]
-            Compress: false
-            CachePolicyId: !GetAtt NativeExternalCachePolicy.Id
-            OriginRequestPolicyId: !GetAtt NativeExternalRequestPolicy.Id
-            ResponseHeadersPolicyId: !Ref McpChallengeHeaders
-
-  # An MCP client finds the sign-in from the 401's WWW-Authenticate header,
-  # which the Lambda origin's own answer does not keep. CloudFront adds it on
-  # /mcp; Override false, so a challenge the server does send wins.
-  McpChallengeHeaders:
-    Type: AWS::CloudFront::ResponseHeadersPolicy
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      ResponseHeadersPolicyConfig:
-        Name: librarian-mcp-www-authenticate
-        Comment: Restores the static WWW-Authenticate challenge that Lambda Function URLs remap
-        CustomHeadersConfig:
-          Items:
-            - Header: WWW-Authenticate
-              Value: Bearer resource_metadata="https://librarian.thingelstad.com/.well-known/oauth-protected-resource"
-              Override: false
 
   # The distribution's access log (Jamie, 2026-10-26; 24 months since
   # 2026-10-28): CloudWatch Logs vended delivery, JSON. The record fields are
@@ -1177,9 +1098,3 @@ Outputs:
     Value: !GetAtt NativeCompressedCachePolicy.Id
   NativeExternalRequestPolicy:
     Value: !GetAtt NativeExternalRequestPolicy.Id
-
-  NativeAuthorizeRequestPolicy:
-    Value: !GetAtt NativeAuthorizeRequestPolicy.Id
-
-  NativeExternalOAuthFunction:
-    Value: !GetAtt NativeOAuthQueryFunction.FunctionMetadata.FunctionARN

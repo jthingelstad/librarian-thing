@@ -64,8 +64,7 @@ const TURNSTILE_WORDS: Record<string, string> = {
 const SURFACE_WORDS: Record<TurnstileSurface, string> = {
   subscribe: 'subscribe',
   resend: 'resend',
-  check: 'address check / sign-in',
-  mcp_signin: 'MCP sign-in'
+  check: 'address check / sign-in'
 };
 const RESULT_WORDS: Record<string, string> = {
   pass: 'passed',
@@ -98,11 +97,10 @@ function when(iso: string) {
 const SITE_WORDS: Record<TurnstileCheckSite, string> = {
   weekly: 'the weekly site',
   thingy: 'Thingy sign-in',
-  mcp: 'MCP sign-in',
   'release-notes': 'Release Notes’ server (no widget, never refused)'
 };
 
-/** "enforcing on the weekly site; observing Thingy sign-in and MCP sign-in (nobody refused)". */
+/** "enforcing on the weekly site; observing Thingy sign-in (nobody refused)". */
 export function turnstileModeNote(modes: TurnstileModes) {
   const groups = new Map<TurnstileMode, string[]>();
   for (const site of TURNSTILE_SITES) {
@@ -149,7 +147,7 @@ export function turnstileSummary(stats: TurnstileStats, modes: TurnstileModes | 
   const unknown = surfaceTally(stats.unknown);
   if (unknown) parts.push(parts.length ? `no site recorded: ${unknown}` : unknown);
   if (!parts.length) return '';
-  const perSite: TurnstileModes = typeof modes === 'string' ? { weekly: modes, thingy: modes, mcp: modes } : modes;
+  const perSite: TurnstileModes = typeof modes === 'string' ? { weekly: modes, thingy: modes } : modes;
   return `Turnstile yesterday (${turnstileModeNote(perSite)}): ${parts.join(' | ')}.`;
 }
 

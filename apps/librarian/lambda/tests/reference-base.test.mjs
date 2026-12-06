@@ -7,7 +7,7 @@ import test from 'node:test';
 import { ARCHIVE_TOOLS, sourceKeyFromChunk } from '../dist/shared/archive-tools.mjs';
 import { lensSourceId } from '../dist/shared/archive-lens.mjs';
 import { LIBRARIAN_CONTRACT } from '../dist/shared/librarian-contract.mjs';
-import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/mcp.mjs';
+import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/tool-door.mjs';
 import {
   matchesFilters,
   primeCorpusCachesForTests,

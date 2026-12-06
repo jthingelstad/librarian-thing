@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import { DeleteItemCommand, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { dynamodb } from './aws-clients.mjs';
-import { sha256Hex } from './oauth-store.mjs';
 import { magicLinkBaseUrl } from './magic-link.mjs';
 import { dynamoNumber, dynamoString, fromDynamoAttr } from './user-conversations.mjs';
 import { getUserConversation } from './conversation-store.mjs';
@@ -33,7 +32,7 @@ export function validShareToken(value: unknown) {
 }
 
 export function shareTokenHash(token: string) {
-  return sha256Hex(token);
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function sharePk(tokenHash: string) {
@@ -49,7 +48,7 @@ export function shareUrl(token: string) {
 
 // The plaintext token lives only on the owner's conversation row (so the
 // UI can re-show the link); the viewer-lookup row stores the sha256, the
-// same at-rest posture as the OAuth store.
+// same at-rest posture the retired MCP's OAuth store kept.
 export async function putShare({
   token,
   subscriberHash,

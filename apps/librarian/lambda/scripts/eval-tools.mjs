@@ -41,7 +41,7 @@ const allowNetwork = process.env.EVAL_ALLOW_NETWORK === '1';
 const { ARCHIVE_TOOLS } = await import(path.join(distDir, 'shared/archive-tools.mjs'));
 const { primeCorpusCachesForTests, ...retrieval } = await import(path.join(distDir, 'shared/retrieval.mjs'));
 const { mcpToolDeclarations, renderToolCallResult, validateToolArguments } = await import(
-  path.join(distDir, 'shared/mcp.mjs')
+  path.join(distDir, 'shared/tool-door.mjs')
 );
 const { runCompletenessChecks } = await import('./eval-completeness.mjs');
 
@@ -1667,28 +1667,6 @@ for (const [id, date] of [
   check(`KA on_this_day files ${id} on ${date}`, item?.date === date, JSON.stringify(item?.date));
 }
 await run('search_faq', { query: 'what is the weekly thing' });
-// QA2 T2-6: a resource takes no offset or limit, so a cut resource's hint
-// names the tool call for the rest, never "call again with offset".
-{
-  const { parseResourceUri, readResource } = await import(path.join(distDir, 'shared/mcp-resources.mjs'));
-  const reader = {
-    invoke: (name, input) => ARCHIVE_TOOLS[name](input, { scope: 'all' }),
-    render: (name, result) => renderToolCallResult(name, result)
-  };
-  let cut = 0;
-  for (const uri of ['librarian://on-this-day/09-26', 'librarian://year/2019', 'librarian://topic/apple']) {
-    const read = await readResource(parseResourceUri(uri), reader);
-    const hint = JSON.parse(read.text).truncated?.hint;
-    if (hint === undefined) continue;
-    cut += 1;
-    check(
-      `KA resource ${uri} hint names the tool call, not a parameter it lacks`,
-      !/call again|raise limit|with offset \d/.test(hint) && /call the \w+ tool/.test(hint),
-      hint
-    );
-  }
-  check('KA resource hints exercised on a cut resource', cut >= 2, String(cut));
-}
 // QA2 F14 / L2-8: search_faq counts every entry that names a word,
 // possessive included ("Jamie's" is Jamie), against the raw FAQ, and a
 // query of common words matches nothing.

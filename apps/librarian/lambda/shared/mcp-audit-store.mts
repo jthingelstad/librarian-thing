@@ -1,4 +1,4 @@
-import { GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
+import { PutItemCommand } from '@aws-sdk/client-dynamodb';
 import type { AttributeValue, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { TOOL_TRACE_SCHEMA_VERSION, summarizeToolEvidence } from './tool-evidence.mjs';
 import {
@@ -10,6 +10,11 @@ import {
 } from './user-conversations.mjs';
 import { mcpAuditTtlSeconds } from './retention.mjs';
 
+// The audit row for a tool call made outside the chat loop: today the
+// WebMCP page tools (/tools, surface 'web'). The rows keep their mcp# sort
+// key and item type from when the Librarian's own MCP (surface 'mcp') wrote
+// them too; that door retired on 2026-12-06 and mcp.thingelstad.com keeps
+// its own record of who called what.
 type JsonRecord = Record<string, unknown>;
 
 export const MCP_AUDIT_ARGUMENT_MAX_CHARS = 4000;
@@ -27,16 +32,9 @@ interface McpAuditItemInput {
   resultChars?: unknown;
   responseTruncated?: boolean;
   responseMaxChars?: unknown;
-  // Which door the call came through: 'mcp' (OAuth connectors) or 'web'
-  // (the page's /tools route). Defaults to 'mcp' for existing callers.
-  surface?: 'mcp' | 'web';
-  // The OAuth client behind an 'mcp' call and its registered name. 'web'
-  // calls have no OAuth client, so their rows carry neither.
-  clientId?: unknown;
-  clientName?: unknown;
-  // The connection (OAuth refresh family) behind an 'mcp' call, so the
-  // reader's log can name and filter by it (4.13.0).
-  connectionId?: unknown;
+  // Which door the call came through: 'web' (the page's /tools route), the
+  // only one left.
+  surface?: 'web';
   serverVersion?: unknown;
 }
 
@@ -72,10 +70,7 @@ export function mcpAuditItem({
   resultChars,
   responseTruncated = false,
   responseMaxChars,
-  surface = 'mcp',
-  clientId,
-  clientName,
-  connectionId,
+  surface = 'web',
   serverVersion
 }: McpAuditItemInput): Record<string, AttributeValue> {
   const subscriber = String(subscriberHash || '').trim();
@@ -91,15 +86,6 @@ export function mcpAuditItem({
   const duration = Math.max(0, Math.round(Number(durationMs) || 0));
   const resultLength = Math.max(0, Math.round(Number(resultChars) || 0));
   const maxResponseLength = Math.max(0, Math.round(Number(responseMaxChars) || 0));
-  const client = String(clientId || '')
-    .trim()
-    .slice(0, 80);
-  const clientLabel = String(clientName || '')
-    .trim()
-    .slice(0, 100);
-  const connection = String(connectionId || '')
-    .trim()
-    .slice(0, 80);
   const version = String(serverVersion || '')
     .trim()
     .slice(0, 120);
@@ -140,55 +126,12 @@ export function mcpAuditItem({
     tool_trace_json: toolTraceDynamoString(trace),
     external_answer_available: { BOOL: false },
     surface: dynamoString(surface),
-    ...(client ? { client_id: dynamoString(client) } : {}),
-    ...(clientLabel ? { client_name: dynamoString(clientLabel) } : {}),
-    ...(connection ? { connection_id: dynamoString(connection) } : {}),
     ...(version ? { server_version: dynamoString(version) } : {}),
     ttl: dynamoNumber(mcpAuditTtlSeconds(createdAt))
   };
 }
 
-// Registered OAuth client names (the oauthclient#<id> rows oauth-store's
-// createClient writes), memoized per warm container: an audited call costs
-// at most one extra read per client per container, not one per call. A
-// failed read is not cached and never blocks the audit row.
-const CLIENT_NAME_CACHE_MAX = 200;
-const clientNameCache = new Map<string, string>();
-
-export async function registeredClientName({
-  dynamodb,
-  tableName,
-  clientId
-}: {
-  dynamodb: DynamoDBClient;
-  tableName?: string;
-  clientId?: unknown;
-}): Promise<string> {
-  const id = String(clientId || '').trim();
-  if (!id || !tableName) return '';
-  const cached = clientNameCache.get(id);
-  if (cached !== undefined) return cached;
-  let name = '';
-  try {
-    const loaded = await dynamodb.send(
-      new GetItemCommand({
-        TableName: tableName,
-        Key: { pk: dynamoString(`oauthclient#${id}`), sk: dynamoString('client') },
-        ProjectionExpression: 'client_name'
-      })
-    );
-    name = String(loaded.Item?.client_name?.S || '');
-  } catch {
-    return '';
-  }
-  if (clientNameCache.size >= CLIENT_NAME_CACHE_MAX) clientNameCache.clear();
-  clientNameCache.set(id, name);
-  return name;
-}
-
 export async function recordMcpToolCall({ dynamodb, tableName, ...input }: RecordMcpToolCallInput): Promise<void> {
   if (!tableName) throw new Error('TABLE_NAME is required');
-  const clientName =
-    input.clientName ?? (await registeredClientName({ dynamodb, tableName, clientId: input.clientId }));
-  await dynamodb.send(new PutItemCommand({ TableName: tableName, Item: mcpAuditItem({ ...input, clientName }) }));
+  await dynamodb.send(new PutItemCommand({ TableName: tableName, Item: mcpAuditItem(input) }));
 }

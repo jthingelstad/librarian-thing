@@ -1,27 +1,18 @@
 /**
- * MCP protocol layer for the /mcp resource endpoint.
+ * The tool door: how an archive tool is declared, validated and rendered for
+ * a caller outside the chat loop. Two doors use it: tools/v1, the
+ * thingelstad.com MCP's contract (tools-v1.mts), and /tools, the WebMCP page
+ * tools Thingy registers in the browser. The tool surface is the same
+ * ARCHIVE_TOOLS registry Thingy's own agent loop calls in-process.
  *
- * Speaks MCP streamable HTTP in stateless single-response mode: every POST
- * carries one JSON-RPC message and gets one application/json reply. The tool
- * surface is the same ARCHIVE_TOOLS registry Thingy's own agent loop calls
- * in-process - parity by construction, per the Phase 1 design. Transport,
- * auth, rate limiting, and quota live in the runtime caller; this module is
- * pure protocol given a context and an invoke function.
+ * Until 2026-12-06 this was mcp.mts and also spoke the MCP protocol for the
+ * Librarian's own /mcp. That door retired with phase 4 of the
+ * thingelstad.com MCP plan (docs/PLAN-2026-12-06-mcp-thingelstad-com.md);
+ * the protocol, resources and prompts are mcp.thingelstad.com's now.
  */
 import { PAGED_LISTS, mcpToolSpecs } from './archive-tools.mjs';
-import { PromptArgumentError, getPrompt, promptList } from './mcp-prompts.mjs';
-import {
-  RESOURCE_TEMPLATES,
-  ResourceNotFound,
-  listResources,
-  parseResourceUri,
-  readResource
-} from './mcp-resources.mjs';
 import { serverVersion, toolTitle } from './prompts.mjs';
 import { absoluteSourceUrl } from './source-identity.mjs';
-
-export const MCP_PROTOCOL_VERSION = '2025-06-18';
-const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'];
 
 // Full read surface: every archive tool the chat agent binds.
 export const MCP_LAUNCH_TOOLS = [
@@ -66,22 +57,13 @@ export const RETIRED_TOOLS: Record<string, string> = {
     'claim_check became find_evidence in 2.0.0: pass claims (one to four statements); it returns the passages for each, and the verdict is yours. Re-fetch tools/list.'
 };
 
-// view_photo is MCP-only and lives outside the ARCHIVE_TOOLS registry on
-// purpose: its result is image content blocks, which the Bedrock chat loop
-// and the WebMCP page (which renders archive URLs natively) have no use
-// for, and whose base64 must never land in audit rows or Converse text.
+// view_photo lives outside the ARCHIVE_TOOLS registry on purpose: its
+// result is image content, which the chat loop binds on its own and the
+// WebMCP page has no use for. The thingelstad.com MCP serves its own.
 export const VIEW_PHOTO_TOOL = 'view_photo';
-
-// Declared from the published spec (tool-specs.json) - the same text the
-// chat loop binds, so the two surfaces cannot drift.
-function viewPhotoDeclaration() {
-  return mcpToolDeclarations([VIEW_PHOTO_TOOL])[0];
-}
 
 // The most a single tools/call returns (see fitToCap).
 export const MCP_RESULT_MAX_CHARS = 48000;
-
-export const MCP_QUOTA_ERROR_CODE = -32029;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -120,10 +102,8 @@ const TRUNCATED_SCHEMA = {
 
 // Every registry tool's result carries these (withAppliedEcho, then
 // renderToolCallResult); the spec declares only each tool's own keys.
-// view_photo is not a registry tool and declares its whole shape.
-function withEnvelope(name: string, schema: OutputSchema | undefined): OutputSchema {
+function withEnvelope(schema: OutputSchema | undefined): OutputSchema {
   const own = schema || { type: 'object' };
-  if (name === VIEW_PHOTO_TOOL) return own;
   return {
     type: 'object',
     properties: {
@@ -134,25 +114,6 @@ function withEnvelope(name: string, schema: OutputSchema | undefined): OutputSch
     },
     required: ['applied', ...(own.required || []), 'server_version']
   };
-}
-
-export interface McpContext {
-  subscriberHash: string;
-  entitlements: string[];
-  scope: string;
-  // Called for tools/call after the runtime has spent quota, and for
-  // resources, which read through the same tools (auditAs names the audit
-  // row: resource:<kind>).
-  invokeTool: (name: string, input: JsonRecord, auditAs?: string) => Promise<unknown>;
-  // Returns true when the caller may spend one tool call; false ends the
-  // request with a quota error.
-  spendQuota: () => Promise<{ allowed: boolean; count: number; max: number }>;
-  // view_photo capability (photo-view.mts, audited by the runtime). Absent
-  // means the surface does not offer the tool.
-  viewPhoto?: (urls: unknown) => Promise<{
-    photos: { url: string; mimeType: string; dataBase64: string; bytes: number }[];
-    refused: { url: string; reason: string }[];
-  }>;
 }
 
 export function mcpToolDeclarations(names: string[] = MCP_LAUNCH_TOOLS) {
@@ -172,7 +133,7 @@ export function mcpToolDeclarations(names: string[] = MCP_LAUNCH_TOOLS) {
         // says so.
         inputSchema: { ...(toolSpec!.inputSchema?.json || { type: 'object' }), additionalProperties: false },
         // A successful call's structuredContent conforms to this.
-        outputSchema: withEnvelope(name, mcp?.outputSchema)
+        outputSchema: withEnvelope(mcp?.outputSchema)
       };
     });
 }
@@ -612,258 +573,5 @@ export function renderToolResultText(name: string, invoked: unknown) {
   return { text, truncated };
 }
 
-function rpcResult(id: unknown, result: unknown) {
-  return { jsonrpc: '2.0', id: id ?? null, result };
-}
-
-function rpcError(id: unknown, code: number, message: string, data?: unknown) {
-  return { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data === undefined ? {} : { data }) } };
-}
-
-function quotaError(id: unknown, max: number) {
-  return rpcError(
-    id,
-    MCP_QUOTA_ERROR_CODE,
-    `Daily tool-call quota reached (${max} per day). It resets at midnight UTC.`
-  );
-}
-
-// Resources read through the same tools as tools/call, rendered the same way.
-function resourceReader(context: McpContext) {
-  return {
-    invoke: (name: string, input: JsonRecord, auditAs: string) => context.invokeTool(name, input, auditAs),
-    render: (name: string, result: unknown) => renderToolCallResult(name, result)
-  };
-}
-
-// JSON-RPC's "resource not found" (MCP spec, resources).
-const RESOURCE_NOT_FOUND = -32002;
-
-function negotiatedProtocolVersion(requested: unknown) {
-  const value = String(requested || '');
-  return SUPPORTED_PROTOCOL_VERSIONS.includes(value) ? value : MCP_PROTOCOL_VERSION;
-}
-
 // Defined beside the prompt fingerprint so archive tools can stamp it too.
 export { serverVersion };
-
-export function initializeResult(requestedVersion: unknown) {
-  return {
-    protocolVersion: negotiatedProtocolVersion(requestedVersion),
-    // The tool list DOES change across deploys - declaring false told
-    // clients to cache tools/list forever, and one did, reporting shipped
-    // fixes as missing. This server is stateless single-response, so the
-    // list_changed notification itself can never be delivered; the honest
-    // signal is listChanged: true plus a serverInfo.version that changes
-    // exactly when the tool surface does (the prompt fingerprint covers
-    // tool-specs.json). Clients should re-fetch tools/list whenever the
-    // version differs from their cache.
-    // Resources and prompts are fixed catalogues served statelessly: no
-    // subscriptions, and no list_changed to promise.
-    capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} },
-    serverInfo: {
-      name: 'librarian',
-      title: "thingelstad.com MCP - Jamie Thingelstad's archive",
-      version: serverVersion(),
-      // SEP-973 icon metadata (spec 2025-11-25). claude.ai currently ignores
-      // this and derives custom-connector avatars from the registrable
-      // domain's favicon (thingelstad.com - Jamie's photo); declared anyway
-      // so the Thingy robot takes over the moment clients honor it.
-      websiteUrl: 'https://thingy.thingelstad.com/',
-      icons: [
-        {
-          src: 'https://thingy.thingelstad.com/img/thingy.png',
-          mimeType: 'image/png',
-          sizes: ['1022x1022']
-        }
-      ]
-    },
-    instructions: [
-      "The thingelstad.com MCP: tools for exploring Jamie Thingelstad's public archive: The Weekly Thing newsletter,",
-      "the thingelstad.com blog, the Another Thing podcast, and Things I've built, the registry of",
-      "Jamie's projects at thingelstad.xyz, plus Linking Things, every public link Jamie has saved.",
-      'Start broad with search_archive, then deepen with get_source; use archive_lens for',
-      'how-things-changed-over-time questions, compare_eras for then-versus-now, on_this_day for',
-      'this date in every year (this one included), list_topics for the topic catalogue, latest_content for freshness,',
-      'and corpus_stats for what the archive contains. voice: "jamie" (search_archive, quote_search,',
-      "find_evidence, compare_eras and archive_lens) keeps only Jamie's own words, never passages Jamie quoted.",
-      'year is shorthand for year_range [year, year]. When a result is cut, its truncated block says what',
-      'was left out and how to get the rest.',
-      'Sources have one id everywhere (wt-351, blog-<microblog id>, page-<page id>, ep-<n>, thing-<thing id>, doc-<name>, link-<id>); pass it back to get_source',
-      "or source_neighborhood, which also take a saved page's own address for its link-<id>. Cite each source as a markdown link to its url: [WT351](url) for a Weekly Thing",
-      'issue, the title for a blog post, page or episode. Pages (About, Lists, Collections, Open Loop) are undated:',
-      'date-anchored tools leave them out, and updated is their last edit. A thing (thing-<id>; thing-index lists them all)',
-      "is undated too: its status is Jamie's decision and its started/ended dates are the facts, so cite its page by title.",
-      'Site pages, the FAQ, things, pages and the reference documents about Jamie (doc-<name>: a bio, a resume; cite by title)',
-      'are a reference base every search consults whatever the scope or source_kind; no source_kind selects it.',
-      "A document's document_source and document_date say where it came from and when it was written: say so when you use it.",
-      'Saved links (link-<id>) are read only when a call names source_kind link (search_archive, find_evidence, quote_search,',
-      'list_content, latest_content, on_this_day, corpus_stats, compare_eras, archive_lens); no default reads them.',
-      "Cite a saved link by its title, linked to its url (its Linking Things page). Its title and excerpts are the saved page's words;",
-      "only a note with note_voice jamie (or the jamie spans of a mixed one) is Jamie's;",
-      "one whose note_voice is agent is a summary an agent wrote for Jamie's reading queue.",
-      'Photos: media_search finds them; view_photo shows up to 3 inline and gives you vision over them.',
-      'Resources: librarian://wt/{n}, librarian://blog/{id}, librarian://page/{id} and librarian://link/{id} attach one source as markdown; topic, year and',
-      'on-this-day templates too. Prompts (thinking_over_time, year_in_review, reading_path,',
-      'this_week_in_past_years, research_brief) set out the call sequence for the big asks.',
-      'The tool schemas evolve; serverInfo.version changes whenever they do - if it differs from your',
-      'cached value, re-fetch tools/list before relying on cached parameter schemas.'
-    ].join(' ')
-  };
-}
-
-// One JSON-RPC message in, one HTTP-ready reply out. statusCode 202 with a
-// null payload means "accepted notification, no body".
-export async function handleMcpMessage(
-  message: unknown,
-  context: McpContext
-): Promise<{ statusCode: number; payload: unknown }> {
-  if (Array.isArray(message)) {
-    // JSON-RPC batching was removed in the 2025-06-18 MCP revision.
-    return { statusCode: 400, payload: rpcError(null, -32600, 'Batched requests are not supported.') };
-  }
-  const record = message && typeof message === 'object' ? (message as JsonRecord) : null;
-  if (!record || record.jsonrpc !== '2.0' || typeof record.method !== 'string') {
-    return { statusCode: 400, payload: rpcError(null, -32600, 'Expected a JSON-RPC 2.0 request.') };
-  }
-  const method = record.method;
-  const id = 'id' in record ? record.id : undefined;
-  const params = (record.params && typeof record.params === 'object' ? record.params : {}) as JsonRecord;
-  const isNotification = id === undefined;
-
-  if (method === 'notifications/initialized' || method.startsWith('notifications/')) {
-    return { statusCode: 202, payload: null };
-  }
-  if (isNotification) {
-    // Unknown notifications are accepted and ignored per JSON-RPC.
-    return { statusCode: 202, payload: null };
-  }
-  if (method === 'initialize') {
-    return { statusCode: 200, payload: rpcResult(id, initializeResult(params.protocolVersion)) };
-  }
-  if (method === 'ping') {
-    return { statusCode: 200, payload: rpcResult(id, {}) };
-  }
-  if (method === 'tools/list') {
-    const tools = [...mcpToolDeclarations(), ...(context.viewPhoto ? [viewPhotoDeclaration()] : [])];
-    return { statusCode: 200, payload: rpcResult(id, { tools }) };
-  }
-  if (method === 'prompts/list') {
-    return { statusCode: 200, payload: rpcResult(id, { prompts: promptList() }) };
-  }
-  if (method === 'prompts/get') {
-    const name = String(params.name || '');
-    try {
-      const prompt = getPrompt(name, params.arguments);
-      if (!prompt) return { statusCode: 200, payload: rpcError(id, -32602, `Unknown prompt: ${name}`) };
-      return { statusCode: 200, payload: rpcResult(id, prompt) };
-    } catch (error) {
-      if (!(error instanceof PromptArgumentError)) throw error;
-      return { statusCode: 200, payload: rpcError(id, -32602, `Invalid arguments for ${name}: ${error.message}.`) };
-    }
-  }
-  if (method === 'resources/templates/list') {
-    return { statusCode: 200, payload: rpcResult(id, { resourceTemplates: RESOURCE_TEMPLATES }) };
-  }
-  if (method === 'resources/list') {
-    try {
-      return { statusCode: 200, payload: rpcResult(id, { resources: await listResources(resourceReader(context)) }) };
-    } catch {
-      return { statusCode: 200, payload: rpcError(id, -32603, 'The resource list could not be read; try again.') };
-    }
-  }
-  if (method === 'resources/read') {
-    const resource = parseResourceUri(params.uri);
-    if (!resource) {
-      const templates = RESOURCE_TEMPLATES.map((template) => template.uriTemplate).join(', ');
-      return {
-        statusCode: 200,
-        payload: rpcError(id, -32602, `Unknown resource URI; this server serves ${templates}.`, { uri: params.uri })
-      };
-    }
-    const quota = await context.spendQuota();
-    if (!quota.allowed) return { statusCode: 200, payload: quotaError(id, quota.max) };
-    try {
-      const contents = await readResource(resource, resourceReader(context));
-      return { statusCode: 200, payload: rpcResult(id, { contents: [contents] }) };
-    } catch (error) {
-      if (error instanceof ResourceNotFound) {
-        return { statusCode: 200, payload: rpcError(id, RESOURCE_NOT_FOUND, error.message, { uri: resource.uri }) };
-      }
-      return { statusCode: 200, payload: rpcError(id, -32603, 'The resource could not be read; try again.') };
-    }
-  }
-  if (method === 'tools/call') {
-    const name = String(params.name || '');
-    const rawArgs = params.arguments === undefined ? {} : params.arguments;
-    if (name === VIEW_PHOTO_TOOL && context.viewPhoto) {
-      const problems = validateToolArguments(name, rawArgs);
-      if (problems.length) {
-        const { text } = invalidArgumentsResult(name, problems);
-        return { statusCode: 200, payload: rpcResult(id, { content: [{ type: 'text', text }], isError: true }) };
-      }
-      const quota = await context.spendQuota();
-      if (!quota.allowed) return { statusCode: 200, payload: quotaError(id, quota.max) };
-      const args = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as JsonRecord;
-      try {
-        const { photos, refused } = await context.viewPhoto(args.image_urls);
-        const summary = {
-          shown: photos.map(({ url, bytes, mimeType }) => ({ url, bytes, mime_type: mimeType })),
-          refused,
-          server_version: serverVersion()
-        };
-        return {
-          statusCode: 200,
-          payload: rpcResult(id, {
-            content: [
-              ...photos.map((photo) => ({ type: 'image', data: photo.dataBase64, mimeType: photo.mimeType })),
-              { type: 'text', text: JSON.stringify(summary) }
-            ],
-            ...(photos.length ? { structuredContent: summary } : {}),
-            isError: photos.length === 0
-          })
-        };
-      } catch (error) {
-        const { text } = toolFailureResult(name, error);
-        return { statusCode: 200, payload: rpcResult(id, { content: [{ type: 'text', text }], isError: true }) };
-      }
-    }
-    // Only what tools/list declares is callable.
-    if (!mcpToolDeclarations().some((tool) => tool.name === name)) {
-      if (RETIRED_TOOLS[name]) {
-        const text = JSON.stringify({
-          error: RETIRED_TOOLS[name],
-          code: 'not_found',
-          next: 'Re-fetch tools/list and call the named tool.',
-          server_version: serverVersion()
-        });
-        return { statusCode: 200, payload: rpcResult(id, { content: [{ type: 'text', text }], isError: true }) };
-      }
-      return { statusCode: 200, payload: rpcError(id, -32602, `Unknown tool: ${name}`) };
-    }
-    const problems = validateToolArguments(name, rawArgs);
-    if (problems.length) {
-      const { text } = invalidArgumentsResult(name, problems);
-      return { statusCode: 200, payload: rpcResult(id, { content: [{ type: 'text', text }], isError: true }) };
-    }
-    const quota = await context.spendQuota();
-    if (!quota.allowed) return { statusCode: 200, payload: quotaError(id, quota.max) };
-    const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as JsonRecord;
-    try {
-      const invoked = await context.invokeTool(name, args);
-      const { text, isError, structured } = renderToolCallResult(name, invoked);
-      return {
-        statusCode: 200,
-        payload: rpcResult(id, {
-          content: [{ type: 'text', text }],
-          ...(structured ? { structuredContent: structured } : {}),
-          isError
-        })
-      };
-    } catch (error) {
-      const { text } = toolFailureResult(name, error);
-      return { statusCode: 200, payload: rpcResult(id, { content: [{ type: 'text', text }], isError: true }) };
-    }
-  }
-  return { statusCode: 200, payload: rpcError(id, -32601, `Method not found: ${method}`) };
-}

@@ -26,7 +26,7 @@ import {
   mcpToolDeclarations,
   renderToolCallResult,
   validateToolArguments
-} from '../dist/shared/mcp.mjs';
+} from '../dist/shared/tool-door.mjs';
 import { toolTitle } from '../dist/shared/prompts.mjs';
 import { primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 

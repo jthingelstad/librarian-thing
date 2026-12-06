@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeServer } from '../dist/web/server.mjs';
-import { MCP_LAUNCH_TOOLS, RETIRED_TOOLS } from '../dist/shared/mcp.mjs';
+import { MCP_LAUNCH_TOOLS, RETIRED_TOOLS } from '../dist/shared/tool-door.mjs';
 import { handleToolsV1, toolsV1Fingerprint, TOOLS_V1_MIN_CHARS } from '../dist/shared/tools-v1.mjs';
 
 const caller = {

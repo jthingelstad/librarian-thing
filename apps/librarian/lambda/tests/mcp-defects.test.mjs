@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildArchiveLens, compileTopicMatcher, matchesLensTopic } from '../dist/shared/archive-lens.mjs';
 import { ARCHIVE_TOOLS, effectiveScope, normalizedDomain } from '../dist/shared/archive-tools.mjs';
-import { validateToolArguments } from '../dist/shared/mcp.mjs';
+import { validateToolArguments } from '../dist/shared/tool-door.mjs';
 import { primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 
 // --- P0.1: word-boundary topic matching -----------------------------------

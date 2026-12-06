@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ARCHIVE_TOOLS, audioChapterFor, siteTopics, siteTopicSlug } from '../dist/shared/archive-tools.mjs';
 import { yearlyContentSignals } from '../dist/shared/corpus-stats.mjs';
-import { validateToolArguments } from '../dist/shared/mcp.mjs';
+import { validateToolArguments } from '../dist/shared/tool-door.mjs';
 import { blogCategoryPostIds, matchesFilters, primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 
 const QUOTE = 'the best way to predict the future is to invent it';

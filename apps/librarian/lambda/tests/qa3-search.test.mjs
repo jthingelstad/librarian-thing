@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ARCHIVE_TOOLS, utilityDomain } from '../dist/shared/archive-tools.mjs';
-import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/mcp.mjs';
+import { mcpToolDeclarations, validateToolArguments } from '../dist/shared/tool-door.mjs';
 import { dedupeJournalTwins, pageWithoutTwins, primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 
 // Nothing here calls Bedrock.

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ARCHIVE_TOOLS, canonicalSourceInput } from '../dist/shared/archive-tools.mjs';
-import { parseResourceUri, readResource } from '../dist/shared/mcp-resources.mjs';
 import { primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 import { blogKeyPart, blogSourceId } from '../dist/shared/source-identity.mjs';
 
@@ -144,20 +143,4 @@ test('a post linking a page reaches it as the page, not the same-numbered post',
   assert.match(JSON.stringify(out), /blog-71862/, 'the linking post appears as incoming');
   const post = await ARCHIVE_TOOLS.source_neighborhood({ id: 'blog-71862' }, { scope: 'all' });
   assert.ok(!JSON.stringify(post.incoming || []).includes('blog-71862'), 'the post does not link itself');
-});
-
-test('librarian://page/{id} reads page-<id>', async () => {
-  const resource = parseResourceUri('librarian://page/71862');
-  assert.equal(resource.kind, 'page');
-  const calls = [];
-  const reader = {
-    invoke: async (name, input) => {
-      calls.push({ name, ...input });
-      return { source: { id: 'page-71862', subject: 'Charlie Brown Tree', body: 'The tree.' } };
-    },
-    render: () => ({ text: '', isError: false })
-  };
-  const read = await readResource(resource, reader);
-  assert.equal(calls[0].id, 'page-71862');
-  assert.match(read.text, /The tree\./);
 });
