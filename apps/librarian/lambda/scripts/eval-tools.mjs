@@ -38,7 +38,7 @@ const updateBaseline = process.argv.includes('--update-baseline');
 const skipBaseline = process.env.EVAL_SKIP_BASELINE === '1';
 const allowNetwork = process.env.EVAL_ALLOW_NETWORK === '1';
 
-const { ARCHIVE_TOOLS } = await import(path.join(distDir, 'shared/archive-tools.mjs'));
+const { ARCHIVE_TOOLS, THINGY_ARCHIVE_TOOLS } = await import(path.join(distDir, 'shared/archive-tools.mjs'));
 const { primeCorpusCachesForTests, ...retrieval } = await import(path.join(distDir, 'shared/retrieval.mjs'));
 const { mcpToolDeclarations, renderToolCallResult, validateToolArguments } = await import(
   path.join(distDir, 'shared/tool-door.mjs')
@@ -751,6 +751,35 @@ if (corpora.link?.chunks?.length) {
     Boolean(pointer) && pointer.searched_by_default === false && pointer.item_count === undefined,
     JSON.stringify(pointer)
   );
+  // Thingy reads no saved link (Jamie, 2026-12-06): the same calls through
+  // its registry are refused toward Linking Things or find nothing, over the
+  // real corpora. The checks above are the MCP's path (ARCHIVE_TOOLS).
+  if (THINGY_ARCHIVE_TOOLS) {
+    const thingy = (tool, args, scope = 'all') => THINGY_ARCHIVE_TOOLS[tool](args, { scope });
+    const refused = await thingy('search_archive', { query: 'Minnebar community', source_kind: 'link' });
+    check(
+      'KA Thingy refuses source_kind link, pointing to Linking Things',
+      refused?.code === 'bad_request' && /links\.thingelstad\.xyz/.test(String(refused?.error)),
+      JSON.stringify(refused).slice(0, 200)
+    );
+    if (first) {
+      const read = await thingy('get_source', { id: first.id }, 'weekly_thing');
+      check('KA Thingy opens no saved link by id', Boolean(read?.error) && !read?.source, first.id);
+    }
+    const thingyStats = await thingy('corpus_stats', {});
+    check(
+      'KA Thingy corpus_stats names no saved links',
+      !(thingyStats?.sources || []).some((row) => row.source_kind === 'link'),
+      (thingyStats?.sources || []).map((row) => row.source_kind).join(', ')
+    );
+    const rows = await thingy('find_links', { limit: 100 });
+    const named = (rows?.results || []).filter((row) => row.saved_link);
+    check(
+      'KA Thingy find_links names no saved_link',
+      named.length === 0,
+      named.map((row) => row.saved_link).join(', ')
+    );
+  }
 }
 // QA2 I2-1: WT212's Journal links back to a 2021 post; that is a reference,
 // not a copy, so the post surfacing never drops the passage, and the

@@ -3,7 +3,9 @@
  * a caller outside the chat loop. Two doors use it: tools/v1, the
  * thingelstad.com MCP's contract (tools-v1.mts), and /tools, the WebMCP page
  * tools Thingy registers in the browser. The tool surface is the same
- * ARCHIVE_TOOLS registry Thingy's own agent loop calls in-process.
+ * registry Thingy's own agent loop calls in-process: ARCHIVE_TOOLS for the
+ * MCP, THINGY_ARCHIVE_TOOLS (the same tools without the saved links of
+ * Linking Things) for Thingy's chat and its /tools page.
  *
  * Until 2026-12-06 this was mcp.mts and also spoke the MCP protocol for the
  * Librarian's own /mcp. That door retired with phase 4 of the
@@ -74,8 +76,10 @@ interface ToolSpecEntry {
     inputSchema?: { json?: JsonRecord };
   };
   // The MCP surface's own wording, where the chat's does not fit a client
-  // with no app around it, and the shape of a successful result.
-  mcp?: { description?: string; outputSchema?: OutputSchema };
+  // with no app around it; the arguments it describes its own way
+  // (inputProperties, laid over toolSpec's: the saved links of Linking
+  // Things, which only the MCP reads); and the shape of a successful result.
+  mcp?: { description?: string; inputProperties?: JsonRecord; outputSchema?: OutputSchema };
 }
 
 interface OutputSchema {
@@ -116,12 +120,24 @@ function withEnvelope(schema: OutputSchema | undefined): OutputSchema {
   };
 }
 
-export function mcpToolDeclarations(names: string[] = MCP_LAUNCH_TOOLS) {
+// Who a declaration is for. The MCP (tools/v1) gets every argument as it
+// reads it, saved links included; Thingy (its WebMCP /tools page) gets the
+// toolSpec arguments alone, which never name the saved links of Linking
+// Things (Jamie, 2026-12-06: "links.thingelstad.xyz should be in the MCP
+// but not in Thingy").
+type DeclarationSurface = 'mcp' | 'thingy';
+
+function toolDeclarations(names: string[], surface: DeclarationSurface) {
   const wanted = new Set(names);
   return (mcpToolSpecs() as ToolSpecEntry[])
     .filter((entry) => Boolean(entry.toolSpec?.name && wanted.has(entry.toolSpec.name)))
     .map(({ toolSpec, mcp }) => {
       const name = String(toolSpec!.name);
+      const schema = (toolSpec!.inputSchema?.json || { type: 'object' }) as JsonRecord;
+      const own = surface === 'mcp' ? mcp?.inputProperties : undefined;
+      // A key keeps its place: the MCP's declarations read byte for byte as
+      // they did before Thingy's arguments were split from them.
+      const inputSchema = own ? { ...schema, properties: { ...(schema.properties as JsonRecord), ...own } } : schema;
       return {
         name,
         // Display name: MCP clients render title when present, so readers
@@ -131,11 +147,23 @@ export function mcpToolDeclarations(names: string[] = MCP_LAUNCH_TOOLS) {
         description: String(mcp?.description || toolSpec!.description || ''),
         // validateToolArguments refuses an undeclared argument; the schema
         // says so.
-        inputSchema: { ...(toolSpec!.inputSchema?.json || { type: 'object' }), additionalProperties: false },
+        inputSchema: { ...inputSchema, additionalProperties: false },
         // A successful call's structuredContent conforms to this.
         outputSchema: withEnvelope(mcp?.outputSchema)
       };
     });
+}
+
+// The MCP's declarations (tools/v1), and what every door validates
+// against: a Thingy call naming source_kind link passes the schema and is
+// refused by the Thingy registry in words (THINGY_ARCHIVE_TOOLS).
+export function mcpToolDeclarations(names: string[] = MCP_LAUNCH_TOOLS) {
+  return toolDeclarations(names, 'mcp');
+}
+
+// What Thingy's /tools page lists: the same tools, without the saved links.
+export function thingyToolDeclarations(names: string[] = WEB_TOOLS) {
+  return toolDeclarations(names, 'thingy');
 }
 
 // ── Tool errors ─────────────────────────────────────────────────────────
