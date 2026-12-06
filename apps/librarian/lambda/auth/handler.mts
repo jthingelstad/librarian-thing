@@ -30,7 +30,6 @@ import { checkTurnstile, turnstileModes, turnstileSiteForSource, turnstileTokenF
 import type { TurnstileSurface } from '../shared/turnstile.mjs';
 import {
   chatDailyQuota,
-  mcpDailyQuota,
   quotaMaxForEntitlements,
   readDailyQuota,
   readDailyUsage,
@@ -47,20 +46,6 @@ import {
 } from '../shared/session.mjs';
 import { resolveSessionToken, withClearedSessionCookie, withSessionCookie } from '../shared/web-session.mjs';
 import { authProfile, getUserMemory, recordUserPreferredName } from '../shared/user-memory.mjs';
-import {
-  MCP_LOG_RETENTION_DAYS,
-  disconnectMcpConnection,
-  listMcpConnections,
-  readMcpLog,
-  revokeAllMcpConnections
-} from '../shared/mcp-connections.mjs';
-import {
-  MAX_READER_CLIENTS,
-  deleteAllReaderClients,
-  deleteReaderClient,
-  listReaderClients,
-  registerReaderClient
-} from '../shared/mcp-registered-clients.mjs';
 import { deleteThingyProfile, sessionAllowedForThingyProfile } from '../shared/profile-deletion.mjs';
 import {
   availableConversationModes,
@@ -71,13 +56,7 @@ import {
 import { errorFields, logEvent } from '../shared/logging.mjs';
 import { premiumThankYouSystemPrompt, thankYouClaimsToSustain } from '../shared/prompts.mjs';
 import { handleSharedConversationView, handleUserConversations } from './conversation-routes.mjs';
-import {
-  handleAuthorize,
-  handleOauthMetadata,
-  handleRegister,
-  handleToken,
-  protectedResourceFor
-} from './oauth-routes.mjs';
+import { librarianHomePage, retiredMcpResponse } from './mcp-moved.mjs';
 import { loadUserConversationSummaries } from '../shared/conversation-store.mjs';
 import { dynamoNumber, dynamoString } from '../shared/user-conversations.mjs';
 import { loadRuntimeSecrets } from '../shared/runtime-secrets.mjs';
@@ -513,9 +492,8 @@ async function dailyQuotaOverview(sub: string, entitlements: string[] = []) {
   const unlimited = isOwnerSubscriberHash(sub);
   // The usage row counts everyone (the owner never touches quota rows),
   // so the panel can show real turns/tokens even on an unlimited account.
-  const [chat, mcp, usage] = await Promise.all([
+  const [chat, usage] = await Promise.all([
     unlimited ? null : readDailyQuota('chat', sub),
-    unlimited ? null : readDailyQuota('mcp', sub),
     readDailyUsage('chat', sub)
   ]);
   return {
@@ -523,8 +501,6 @@ async function dailyQuotaOverview(sub: string, entitlements: string[] = []) {
     unlimited,
     chat_used: chat?.count ?? 0,
     chat_max: unlimited ? null : quotaMaxForEntitlements(chatDailyQuota(), entitlements),
-    mcp_used: mcp?.count ?? 0,
-    mcp_max: unlimited ? null : quotaMaxForEntitlements(mcpDailyQuota(), entitlements),
     turns_today: usage.turns,
     tokens_today: usage.tokens
   };
@@ -559,8 +535,8 @@ async function memoryProfileResponse(
     },
     oldest_conversation_at: conversationDates[0] || '',
     newest_conversation_at: conversationDates.at(-1) || '',
-    // Per-user daily budget pools (chat + mcp), surfaced in the account
-    // panel. Additive contract fields.
+    // The reader's daily chat budget, surfaced in the account panel.
+    // (The MCP pool left with the Librarian's own MCP, contract 4.20.0.)
     quota: await dailyQuotaOverview(sub, entitlements),
     // Which model answers this reader's questions - supporters and the
     // owner see their premium routing here (contract 4.2.0, additive).
@@ -591,72 +567,7 @@ async function handleMemory(event: LibrarianHttpEvent, body: JsonRecord, start: 
       entitlementsForSessionPayload(payload)
     );
   }
-  if (action === 'mcp_connections') {
-    const connections = await listMcpConnections(String(payload.sub));
-    return jsonResponse(200, { status: 'ok', connections, retention_days: MCP_LOG_RETENTION_DAYS }, event);
-  }
-  if (action === 'mcp_disconnect') {
-    const result = await disconnectMcpConnection(String(payload.sub), body.connection_id);
-    if (!result.ok) {
-      return result.reason === 'invalid'
-        ? jsonResponse(400, { error: 'That connection id is not valid.' }, event)
-        : jsonResponse(404, { error: 'That connection is already gone.' }, event);
-    }
-    const connections = await listMcpConnections(String(payload.sub));
-    return jsonResponse(200, { status: 'ok', ok: true, connections }, event);
-  }
-  if (action === 'mcp_clients') {
-    const clients = await listReaderClients(String(payload.sub));
-    return jsonResponse(200, { status: 'ok', clients, max_clients: MAX_READER_CLIENTS }, event);
-  }
-  if (action === 'mcp_register_client') {
-    const result = await registerReaderClient(String(payload.sub), {
-      clientName: body.client_name,
-      redirectUri: body.redirect_uri
-    });
-    if (!result.ok) {
-      const refusals = {
-        invalid_name: [400, 'Give the app a name.'],
-        invalid_redirect_uri: [
-          400,
-          'The callback URL must be a full https:// address (http only for localhost), with no #fragment.'
-        ],
-        too_many: [409, `You can set up at most ${MAX_READER_CLIENTS} apps. Delete one you no longer use first.`],
-        rate_limited: [429, 'Too many apps set up in the last hour. Try again later.']
-      } as const;
-      const [statusCode, error] = refusals[result.reason];
-      return jsonResponse(statusCode, { error, reason: result.reason }, event);
-    }
-    const clients = await listReaderClients(String(payload.sub));
-    return jsonResponse(200, { status: 'ok', client: result.client, clients }, event);
-  }
-  if (action === 'mcp_delete_client') {
-    const result = await deleteReaderClient(String(payload.sub), body.client_id);
-    if (!result.ok) {
-      return result.reason === 'invalid'
-        ? jsonResponse(400, { error: 'That client id is not valid.' }, event)
-        : jsonResponse(404, { error: 'That app is already gone.' }, event);
-    }
-    const [clients, connections] = await Promise.all([
-      listReaderClients(String(payload.sub)),
-      listMcpConnections(String(payload.sub))
-    ]);
-    return jsonResponse(200, { status: 'ok', ok: true, clients, connections }, event);
-  }
-  if (action === 'mcp_log') {
-    const page = await readMcpLog(String(payload.sub), {
-      cursor: body.cursor,
-      limit: body.limit,
-      connectionId: body.connection_id,
-      surface: body.surface
-    });
-    return jsonResponse(200, { status: 'ok', ...page }, event);
-  }
   if (action === 'delete_profile') {
-    // MCP connections first: their tokens live outside the reader's
-    // partition, so deleting the partition alone would leave them working.
-    await revokeAllMcpConnections(String(payload.sub));
-    await deleteAllReaderClients(String(payload.sub));
     const result = await deleteThingyProfile(payload.sub);
     if (!result.ok)
       return jsonResponse(500, { error: result.error || 'Thingy could not delete this profile right now.' }, event);
@@ -1176,9 +1087,10 @@ function healthHandler(event: LibrarianHttpEvent) {
       // Each sign-in page's Turnstile mode (2026-12-02), so a page drawn
       // elsewhere (Thingy's sign-in) can hold its button where a post
       // without a token would be refused (enforce) and free it where it would
-      // not (observe), as the /authorize page does. Not a secret: anyone
-      // learns it by posting. weekly, thingy and mcp only: Release Notes'
-      // server has no page and always observes.
+      // not (observe). Not a secret: anyone learns it by posting. weekly
+      // and thingy only: Release Notes' server has no page and always
+      // observes, and the MCP's sign-in page left with the Librarian's own
+      // MCP (2026-12-06).
       turnstile_modes: turnstileModes()
     },
     event
@@ -1201,6 +1113,7 @@ export async function handleAuthRequest(
   let response: LibrarianHttpResponse;
   try {
     const { method, path } = methodAndPath(event);
+    const retired = retiredMcpResponse(event, method, path);
     if (!supportsRequestedContract(event.headers || {})) {
       response = jsonResponse(
         409,
@@ -1215,32 +1128,9 @@ export async function handleAuthRequest(
     } else if (method === 'GET' && path.endsWith('/health')) {
       response = healthHandler(event);
     } else if (method === 'GET' && (path === '/' || path === '')) {
-      // Identity page for the bare domain: MCP clients (and people) that
-      // look here find The Librarian - and Thingy's face, not Jamie's.
-      // Without this, icon fetchers walked up to thingelstad.com and used
-      // its personal-avatar favicon for the connector.
-      response = {
-        statusCode: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' },
-        body: [
-          '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-          '<title>thingelstad.com MCP</title>',
-          '<link rel="icon" href="https://thingy.thingelstad.com/img/thingy.png">',
-          '<link rel="apple-touch-icon" href="https://thingy.thingelstad.com/img/thingy.png">',
-          '<meta property="og:image" content="https://thingy.thingelstad.com/img/thingy.png">',
-          '<meta name="description" content="thingelstad.com MCP - Jamie Thingelstad\u2019s public archive for AI clients, and the archive API behind Thingy.">',
-          '<style>:root{color-scheme:light dark;--bg:#f6f8f5;--text:#17211f;--accent:#14776f}',
-          '@media (prefers-color-scheme:dark){:root{--bg:#101716;--text:#eaf0ed;--accent:#65c8bc}}',
-          'body{background:var(--bg);color:var(--text)}a{color:var(--accent)}</style>',
-          '</head><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:3rem;">',
-          '<img src="https://thingy.thingelstad.com/img/thingy.png" alt="Thingy" width="120" height="120">',
-          '<h1>thingelstad.com MCP</h1>',
-          '<p>Jamie Thingelstad\u2019s public archive for AI clients. ',
-          '<a href="https://thingy.thingelstad.com/connect/">Connect an AI</a> at librarian.thingelstad.com/mcp. ',
-          'It is also the archive API behind <a href="https://thingy.thingelstad.com/">Thingy</a>.</p>',
-          '</body></html>'
-        ].join('')
-      };
+      // A pointer for the bare domain: the archive API behind Thingy, and
+      // where the thingelstad.com MCP lives now (auth/mcp-moved.mts).
+      response = librarianHomePage();
     } else if (
       method === 'GET' &&
       (path.endsWith('/favicon.ico') || path.endsWith('/apple-touch-icon.png') || path.endsWith('/favicon.png'))
@@ -1263,16 +1153,11 @@ export async function handleAuthRequest(
       // Public read-only shared-conversation snapshot; auth is the
       // unguessable token itself (see conversation-routes.mts).
       response = await handleSharedConversationView(event, path.slice(path.lastIndexOf('/') + 1), start);
-    } else if (method === 'GET' && path.endsWith('/.well-known/oauth-authorization-server')) {
-      response = handleOauthMetadata(event);
-    } else if (method === 'GET' && protectedResourceFor(path)) {
-      response = handleOauthMetadata(event);
-    } else if (method === 'POST' && path.endsWith('/register')) {
-      response = await handleRegister(event);
-    } else if (method === 'POST' && path.endsWith('/token')) {
-      response = await handleToken(event);
-    } else if ((method === 'GET' || method === 'POST') && path.endsWith('/authorize')) {
-      response = await handleAuthorize(event, start);
+    } else if (retired) {
+      // The retired MCP's addresses (/mcp, /authorize, /register, /token)
+      // answer that it moved, never with a redirect. Its OAuth and MCP
+      // discovery documents under /.well-known are gone: a plain 404 below.
+      response = retired;
     } else {
       response = jsonResponse(404, { error: 'Not found.' }, event);
     }

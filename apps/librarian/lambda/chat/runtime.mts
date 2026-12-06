@@ -66,7 +66,6 @@ import {
   refundDailyQuota,
   guestDailyQuota,
   guestGlobalDailyQuota,
-  mcpDailyQuota,
   quotaMaxForEntitlements,
   recordDailyUsage,
   webToolsDailyQuota
@@ -75,7 +74,6 @@ import {
   MCP_RESULT_MAX_CHARS,
   VIEW_PHOTO_TOOL,
   WEB_TOOLS,
-  handleMcpMessage,
   mcpToolDeclarations,
   invalidArgumentsRecord,
   invalidArgumentsResult,
@@ -84,14 +82,12 @@ import {
   toolFailureResult,
   validateToolArguments,
   serverVersion
-} from '../shared/mcp.mjs';
+} from '../shared/tool-door.mjs';
 import { recordMcpToolCall } from '../shared/mcp-audit-store.mjs';
-import { touchMcpConnection } from '../shared/mcp-connections.mjs';
 import { fetchPhotos, imageMediaType } from '../shared/photo-view.mjs';
-import { validateAccessToken } from '../shared/oauth-store.mjs';
 import { clientSourceIp, forwardingShape, methodAndPath, normalizeHeaders, parseBody } from '../shared/http.mjs';
 import { agentSystemPrompt, agentUserPrompt, toolTitle } from '../shared/prompts.mjs';
-import { extractBearer, verifyToken } from '../shared/session.mjs';
+import { verifyToken } from '../shared/session.mjs';
 import { guestOriginOk, resolveSessionToken } from '../shared/web-session.mjs';
 import { sessionAllowedForThingyProfile } from '../shared/profile-deletion.mjs';
 import { getUserMemory, recordUserPreferredName, recordUserTurn } from '../shared/user-memory.mjs';
@@ -682,7 +678,7 @@ async function streamAgentAnswer(
         });
       }
       const handler = allowedToolNames && !allowedToolNames.has(toolName) ? undefined : toolHandlers[toolName];
-      // Same door rule as /mcp and /tools: an argument the schema does not
+      // Same door rule as tools/v1 and /tools: an argument the schema does not
       // declare, or a value it refuses, is an error that names the problem -
       // never silently dropped by the handler.
       const viewPhotoBound =
@@ -738,7 +734,7 @@ async function streamAgentAnswer(
           });
         }
       }
-      // An error carries its code and one next step, as on the MCP door.
+      // An error carries its code and one next step, as on the tool doors.
       if (typeof result.error === 'string' && result.error) result = toolErrorRecord(result);
       toolTrace.calls.push({
         name: toolName,
@@ -863,31 +859,23 @@ function jsonResponseStream(responseStream: ResponseStream, statusCode: number, 
   });
 }
 
-const MCP_RATE_LIMIT_MAX = 300;
-
-// One audited archive-tool invoker for every external tool door (/mcp and
-// /tools). Runs the registry handler, records the bounded audit row with the
-// calling surface (and, for /mcp, the OAuth client), and logs the outcome;
-// audit failures never fail the call.
+// The audited archive-tool invoker for the /tools door (the WebMCP page
+// tools). Runs the registry handler, records the bounded audit row, and logs
+// the outcome; audit failures never fail the call. (It served the
+// Librarian's own /mcp too, until that door retired on 2026-12-06.)
 function archiveToolInvoker({
   subscriberHash,
   requestId,
-  surface,
-  clientId,
-  connectionId
+  surface
 }: {
   subscriberHash: string;
   requestId: string;
-  surface: 'mcp' | 'web';
-  clientId?: string;
-  connectionId?: string;
+  surface: 'web';
 }) {
-  // auditAs names the row when a tool serves something other than a
-  // tools/call: a resources/read is audited as resource:<kind>.
-  return async (name: string, input: JsonRecord, auditAs?: string) => {
+  return async (name: string, input: JsonRecord) => {
     const handler = (ARCHIVE_TOOLS as Record<string, (input?: JsonRecord, context?: JsonRecord) => unknown>)[name];
     if (!handler) throw new Error(`Unknown tool: ${name}`);
-    const auditName = auditAs || name;
+    const auditName = name;
     const toolStart = performance.now();
     const audit = async (result: unknown, status: 'ok' | 'tool_error', resultChars: number, durationMs: number) => {
       try {
@@ -907,11 +895,8 @@ function archiveToolInvoker({
           responseTruncated: resultChars > MCP_RESULT_MAX_CHARS,
           responseMaxChars: MCP_RESULT_MAX_CHARS,
           surface,
-          clientId,
-          connectionId,
           serverVersion: serverVersion()
         });
-        if (connectionId) await touchMcpConnection(subscriberHash, connectionId);
       } catch (error) {
         logEvent('warning', 'mcp_tool_audit_failed', {
           request_id: requestId,
@@ -953,79 +938,10 @@ function archiveToolInvoker({
   };
 }
 
-/**
- * view_photo for the MCP surface: fetch + allowlist live in photo-view.mts;
- * this wrapper audits like any other tool call - but the audit row carries
- * bytes and reasons, never the base64 (DynamoDB items are bounded and the
- * image itself is not evidence worth keeping).
- */
-function viewPhotoInvoker({
-  subscriberHash,
-  requestId,
-  clientId,
-  connectionId
-}: {
-  subscriberHash: string;
-  requestId: string;
-  clientId: string;
-  connectionId?: string;
-}) {
-  return async (urls: unknown) => {
-    const toolStart = performance.now();
-    const result = await fetchPhotos(urls);
-    const durationMs = Math.round(performance.now() - toolStart);
-    const auditResult = {
-      shown: result.photos.map(({ url, bytes, mimeType }) => ({ url, bytes, mime_type: mimeType })),
-      refused: result.refused
-    };
-    try {
-      await recordMcpToolCall({
-        dynamodb,
-        tableName: process.env.TABLE_NAME,
-        subscriberHash,
-        requestId,
-        createdAt: new Date().toISOString(),
-        toolName: 'view_photo',
-        arguments: { image_urls: urls },
-        result: auditResult,
-        status: result.photos.length ? 'ok' : 'tool_error',
-        durationMs,
-        sourceRevision: process.env.LIBRARIAN_SOURCE_REVISION,
-        resultChars: JSON.stringify(auditResult).length,
-        responseTruncated: false,
-        responseMaxChars: MCP_RESULT_MAX_CHARS,
-        surface: 'mcp',
-        clientId,
-        connectionId,
-        serverVersion: serverVersion()
-      });
-      if (connectionId) await touchMcpConnection(subscriberHash, connectionId);
-    } catch (error) {
-      logEvent('warning', 'mcp_tool_audit_failed', {
-        request_id: requestId,
-        tool_name: 'view_photo',
-        surface: 'mcp',
-        error_type: errorName(error)
-      });
-    }
-    logEvent('info', 'mcp_tool_call_completed', {
-      request_id: requestId,
-      tool_name: 'view_photo',
-      surface: 'mcp',
-      status: result.photos.length ? 'ok' : 'tool_error',
-      duration_ms: durationMs,
-      photos_shown: result.photos.length,
-      photos_refused: result.refused.length,
-      bytes_total: result.photos.reduce((n, photo) => n + photo.bytes, 0)
-    });
-    return result;
-  };
-}
-
-// Browser-facing tool door for the WebMCP page module: same registry, same
-// truncation, same audit pipeline as /mcp, but house-style JSON actions and
-// web-session auth (cookie via the thingy distribution, or Bearer). Reached
-// as /api/tools through the thingy CloudFront distribution.
+// Browser-facing tool door for the WebMCP page module: the same registry and
+// truncation as tools/v1, with house-style JSON actions and web-session auth
+// (cookie via the thingy distribution, or Bearer). Reached as /api/tools
+// through the thingy CloudFront distribution.
 const WEB_TOOLS_RATE_LIMIT_MAX = 120;
 
 async function handleWebToolsRoute({
@@ -1082,8 +998,8 @@ async function handleWebToolsRoute({
     finish(400, { error: `Unknown tool: ${name}` });
     return;
   }
-  // Same door rules as /mcp: malformed arguments are refused before any
-  // quota is spent, and say what was wrong.
+  // Malformed arguments are refused before any quota is spent, and say what
+  // was wrong.
   const args = body.arguments === undefined ? {} : body.arguments;
   const problems = validateToolArguments(name, args);
   if (problems.length) {
@@ -1129,94 +1045,6 @@ async function handleWebToolsRoute({
       server_version: serverVersion()
     });
   }
-}
-
-// MCP streamable HTTP endpoint in stateless single-response mode. Auth is a
-// Librarian OAuth bearer token; the tool surface is the same ARCHIVE_TOOLS
-// registry the /chat agent loop binds in-process.
-async function handleMcpRoute({
-  event,
-  responseStream,
-  method,
-  summary,
-  start
-}: {
-  event: LibrarianHttpEvent;
-  responseStream: ResponseStream;
-  method: string;
-  summary: JsonRecord;
-  start: number;
-}) {
-  const issuer = String(process.env.LIBRARIAN_OAUTH_ISSUER || 'https://librarian.thingelstad.com').replace(/\/$/, '');
-  const wwwAuthenticate = `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource"`;
-  const finish = (statusCode: number, payload: unknown, headers: Record<string, string> = {}) => {
-    const stream = jsonResponseStream(responseStream, statusCode, headers);
-    if (payload !== null) stream.write(JSON.stringify(payload));
-    stream.end();
-    logEvent('info', 'mcp_request_completed', {
-      ...summary,
-      status_code: statusCode,
-      duration_ms: Math.round(performance.now() - start)
-    });
-  };
-  if (method !== 'POST') {
-    finish(405, { error: 'Use POST for MCP requests.' }, { allow: 'POST' });
-    return;
-  }
-  const grant = await validateAccessToken(extractBearer(event));
-  if (!grant) {
-    finish(401, { error: 'A valid Librarian access token is required.' }, { 'www-authenticate': wwwAuthenticate });
-    return;
-  }
-  if (
-    !String(grant.scope || '')
-      .split(/\s+/)
-      .includes('archive:read')
-  ) {
-    finish(403, { error: 'This token does not carry the archive:read scope.' });
-    return;
-  }
-  if (!(await checkRateLimit(`mcp#${grant.subscriberHash}`, MCP_RATE_LIMIT_MAX))) {
-    finish(429, { error: 'MCP hourly rate limit reached. Please slow down.' });
-    return;
-  }
-  let message: unknown;
-  try {
-    message = JSON.parse(
-      String(event.body && event.isBase64Encoded ? Buffer.from(event.body, 'base64') : event.body || '')
-    );
-  } catch {
-    finish(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
-    return;
-  }
-  const unlimited = isOwnerSubscriberHash(grant.subscriberHash);
-  const result = await handleMcpMessage(message, {
-    subscriberHash: grant.subscriberHash,
-    entitlements: grant.entitlements,
-    scope: grant.scope,
-    spendQuota: async () => {
-      if (unlimited) return { allowed: true, count: 0, max: 0 };
-      return consumeDailyQuota(
-        'mcp',
-        grant.subscriberHash,
-        quotaMaxForEntitlements(mcpDailyQuota(), grant.entitlements)
-      );
-    },
-    invokeTool: archiveToolInvoker({
-      subscriberHash: grant.subscriberHash,
-      requestId: String(summary.request_id || ''),
-      surface: 'mcp',
-      clientId: grant.clientId,
-      connectionId: grant.familyId
-    }),
-    viewPhoto: viewPhotoInvoker({
-      subscriberHash: grant.subscriberHash,
-      requestId: String(summary.request_id || ''),
-      clientId: grant.clientId,
-      connectionId: grant.familyId
-    })
-  });
-  finish(result.statusCode, result.payload);
 }
 
 const GUEST_RATE_LIMIT_MAX = 10;
@@ -1805,16 +1633,11 @@ export async function handleStreamRequest(
   // infra throw (Dynamo throttle in a rate-limit check, etc.) hung the
   // stream with no request_failed line and no terminal log - invisible
   // to the handled-failures alarm (observability gap 5).
-  if (path.endsWith('/tools') || path.endsWith('/mcp')) {
-    const routeName = path.endsWith('/tools') ? 'web_tools' : 'mcp';
+  if (path.endsWith('/tools')) {
     try {
-      if (routeName === 'web_tools') {
-        await handleWebToolsRoute({ event, responseStream, method, summary, start });
-      } else {
-        await handleMcpRoute({ event, responseStream, method, summary, start });
-      }
+      await handleWebToolsRoute({ event, responseStream, method, summary, start });
     } catch (error) {
-      logEvent('error', 'request_failed', errorFields(error, { ...summary, route: routeName }));
+      logEvent('error', 'request_failed', errorFields(error, { ...summary, route: 'web_tools' }));
       try {
         const s500 = jsonResponseStream(responseStream, 500);
         s500.write(JSON.stringify({ error: "Thingy isn't answering right now - try again in a minute." }));

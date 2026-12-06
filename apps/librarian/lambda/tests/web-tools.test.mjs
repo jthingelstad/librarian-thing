@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const { MCP_LAUNCH_TOOLS, MCP_RESULT_MAX_CHARS, WEB_TOOLS, renderToolResultText, serverVersion } =
-  await import('../dist/shared/mcp.mjs');
+  await import('../dist/shared/tool-door.mjs');
 const { DEFAULT_WEB_TOOLS_DAILY_QUOTA, webToolsDailyQuota } = await import('../dist/shared/quota.mjs');
 
 test('the web tool surface is the MCP surface minus the outbound-network tool', () => {

@@ -133,7 +133,7 @@ test('reader disconnect cancels request-local work', async () => {
   assert.equal(signal.aborted, true);
 });
 
-test('actual native route layers retain contract refusals and bearerless MCP challenge without AWS calls', async () => {
+test('actual native route layers retain contract refusals and answer the retired /mcp without AWS calls', async () => {
   const { handleAuthRequest } = await import('../dist/auth/handler.mjs');
   const { handleStreamRequest } = await import('../dist/chat/runtime.mjs');
   const { dynamodb, s3 } = await import('../dist/shared/aws-clients.mjs');
@@ -169,23 +169,36 @@ test('actual native route layers retain contract refusals and bearerless MCP cha
       delete process.env.LIBRARIAN_SOURCE_REVISION;
       delete process.env.LIBRARIAN_CORPUS_VERSIONS;
     }
+    // The retired MCP's OAuth metadata is gone: a plain 404.
     const metadata = await auth.request('/.well-known/oauth-authorization-server');
-    assert.equal(metadata.status, 200);
-    assert.equal((await metadata.json()).issuer, 'https://librarian.thingelstad.com');
+    assert.equal(metadata.status, 404);
+    await metadata.text();
     for (const app of [auth, archive]) {
       const refused = await app.request('/health', { headers: { 'x-librarian-contract-version': '999.0.0' } });
       assert.equal(refused.status, 409);
       assert.equal(refused.headers.get('cache-control'), 'no-store');
       await refused.text();
     }
-    const mcp = await archive.request('/mcp', {
+    // librarian.thingelstad.com/mcp falls to the auth door now: 410 with a
+    // JSON-RPC error naming the new address, no sign-in challenge.
+    const mcp = await auth.request('/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer old-token' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+    });
+    assert.equal(mcp.status, 410);
+    assert.equal(mcp.headers.get('www-authenticate'), null);
+    const rpc = await mcp.json();
+    assert.equal(rpc.id, 1);
+    assert.equal(rpc.error.data.moved_to, 'https://mcp.thingelstad.com/mcp');
+    // The archive door no longer serves /mcp at all.
+    const archiveMcp = await archive.request('/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}'
     });
-    assert.equal(mcp.status, 401);
-    assert.match(mcp.headers.get('www-authenticate'), /Bearer/);
-    await mcp.text();
+    assert.equal(archiveMcp.status, 404);
+    await archiveMcp.text();
   } finally {
     dynamodb.send = priorDynamo;
     s3.send = priorS3;
@@ -240,7 +253,7 @@ test('native responses keep a route cache-control only when nothing per-reader i
   await sse.text();
 });
 
-test('actual auth routes: RFC 9728 path-suffixed metadata and cacheable public pages', async () => {
+test('actual auth routes: no OAuth metadata, and cacheable public pages', async () => {
   const { handleAuthRequest } = await import('../dist/auth/handler.mjs');
   const { dynamodb, s3 } = await import('../dist/shared/aws-clients.mjs');
   const previousSecretId = process.env.LIBRARIAN_RUNTIME_SECRET_ID;
@@ -252,28 +265,25 @@ test('actual auth routes: RFC 9728 path-suffixed metadata and cacheable public p
   };
   try {
     const auth = makeServer({ auth: handleAuthRequest }, 35);
-    const issuer = 'https://librarian.thingelstad.com';
-    for (const [path, resource] of [
-      ['/.well-known/oauth-protected-resource', issuer],
-      ['/.well-known/oauth-protected-resource/mcp', `${issuer}/mcp`],
-      ['/mcp/.well-known/oauth-protected-resource', issuer]
+    // The retired MCP's discovery documents are not served (2026-12-06).
+    for (const path of [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/mcp',
+      '/mcp/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/chat'
     ]) {
-      const res = await auth.request(path);
-      assert.equal(res.status, 200, path);
-      const body = await res.json();
-      assert.equal(body.resource, resource, path);
-      assert.deepEqual(body.authorization_servers, [issuer]);
-      assert.equal(res.headers.get('cache-control'), 'public, max-age=300', path);
-    }
-    for (const path of ['/.well-known/oauth-protected-resource/chat', '/.well-known/oauth-protected-resource/mcp/x']) {
       const res = await auth.request(path);
       assert.equal(res.status, 404, path);
       assert.equal(res.headers.get('cache-control'), 'no-store');
       await res.text();
     }
     const root = await auth.request('/');
+    assert.equal(root.status, 200);
     assert.equal(root.headers.get('cache-control'), 'public, max-age=3600');
-    await root.text();
+    const home = await root.text();
+    assert.match(home, /href="https:\/\/mcp\.thingelstad\.com\/"/);
+    assert.match(home, /href="https:\/\/thingy\.thingelstad\.com\/"/);
     const favicon = await auth.request('/favicon.ico');
     assert.equal(favicon.status, 302);
     assert.equal(favicon.headers.get('cache-control'), 'public, max-age=86400');

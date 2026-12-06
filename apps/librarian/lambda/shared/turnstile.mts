@@ -2,8 +2,8 @@
  * Cloudflare Turnstile: is a person asking us to send this email?
  *
  * Every public `/auth` action that sends mail to a typed address (subscribe,
- * resend_confirmation, the sign-in `check`, and the MCP connector's email
- * step) carries a Turnstile token from the page. We ask Cloudflare whether
+ * resend_confirmation and the sign-in `check`) carries a Turnstile token from
+ * the page. We ask Cloudflare whether
  * it is good before anything is written or sent.
  *
  * Subscription bombing is why (Jamie, 2026-10-14): bots type a victim's real
@@ -22,10 +22,11 @@
  * - `off` skips the check.
  *
  * The mode is per site (Jamie, 2026-10-20: enforce on the Weekly Thing
- * website first). `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY` and
- * `TURNSTILE_MODE_MCP` each override `TURNSTILE_MODE` for the forms on
- * weekly.thingelstad.com (any `/auth` source but `thingy`), the Thingy
- * sign-in page, and the MCP connector's email step.
+ * website first). `TURNSTILE_MODE_WEEKLY` and `TURNSTILE_MODE_THINGY` each
+ * override `TURNSTILE_MODE` for the forms on weekly.thingelstad.com (any
+ * `/auth` source but `thingy`) and the Thingy sign-in page. (The Librarian's
+ * own MCP connector had a third site, `mcp`, until that door retired on
+ * 2026-12-06; mcp.thingelstad.com checks its own sign-in.)
  *
  * Release Notes' server (`source: release-notes`, 2026-10-25) is its own
  * site, `release-notes`, and it is permanently observe: a server has no
@@ -53,7 +54,6 @@ import { dynamodb } from './aws-clients.mjs';
 import { allowedOrigins, clientSourceIp, normalizeHeaders } from './http.mjs';
 import type { LibrarianHttpEvent } from './http.mjs';
 import { logEvent } from './logging.mjs';
-import { oauthIssuer } from './oauth-store.mjs';
 import { stableHash } from './session.mjs';
 
 /** Public: it is in every page that renders the widget. */
@@ -64,11 +64,10 @@ export const DEFAULT_TURNSTILE_MODE: TurnstileMode = 'observe';
 /** The weekly site enforces unless the stack says otherwise (2026-10-20). */
 export const DEFAULT_SITE_MODES: Readonly<Record<TurnstileSite, TurnstileMode | undefined>> = {
   weekly: 'enforce',
-  thingy: undefined,
-  mcp: undefined
+  thingy: undefined
 };
-/** The sites whose mode can be set: the three a person reaches through a widget. */
-export const TURNSTILE_SITES: readonly TurnstileSite[] = ['weekly', 'thingy', 'mcp'];
+/** The sites whose mode can be set: the two a person reaches through a widget. */
+export const TURNSTILE_SITES: readonly TurnstileSite[] = ['weekly', 'thingy'];
 /**
  * Sites that never refuse, whatever any setting says: callers with no widget.
  * They are checked, logged and counted under their own name all the same.
@@ -81,7 +80,9 @@ export const TURNSTILE_CHECK_SITES: readonly TurnstileCheckSite[] = [...TURNSTIL
  * Where a passing token may have been made: each page that draws this widget
  * and the action it gives it. Built from every page's code and from 30 days
  * of passes in the logs (2026-10-29 to 2026-11-28, the log group's whole
- * retention), which saw exactly these five pairs:
+ * retention), which saw exactly five pairs. These four remain; the fifth,
+ * librarian.thingelstad.com `mcp-signin`, left with the Librarian's MCP
+ * connector on 2026-12-06:
  * - weekly.thingelstad.com `subscribe`: the subscribe form
  *   (weekly.thingelstad.com apps/site/_includes/partials/subscribe-form.njk)
  * - weekly.thingelstad.com `members`: the Supporting Member upgrade form
@@ -90,16 +91,13 @@ export const TURNSTILE_CHECK_SITES: readonly TurnstileCheckSite[] = [...TURNSTIL
  *   (thing-hugo static/assets/js/subscribe.js)
  * - thingy.thingelstad.com `thingy-signin`: Thingy's sign-in page
  *   (thingy.thingelstad.com web/src/react/SignInApp.tsx)
- * - librarian.thingelstad.com `mcp-signin`: the MCP connector's email step
- *   (auth/oauth-routes.mts)
  * A page that adds a widget or renames its action must be added here first,
  * or the weekly site refuses its readers.
  */
 export const EXPECTED_WIDGETS: Readonly<Record<string, readonly string[]>> = {
   'weekly.thingelstad.com': ['subscribe', 'members'],
   'www.thingelstad.com': ['subscribe'],
-  'thingy.thingelstad.com': ['thingy-signin'],
-  'librarian.thingelstad.com': ['mcp-signin']
+  'thingy.thingelstad.com': ['thingy-signin']
 };
 
 const TOKEN_VALID_SECONDS = 300;
@@ -111,14 +109,14 @@ const STATS_TTL_DAYS = 45;
 export type TurnstileMode = 'off' | 'observe' | 'enforce';
 /**
  * Where the request came from, which decides the mode: the Weekly Thing
- * website's forms, the Thingy sign-in page, or the MCP connector's email
- * step. A `/auth` call is `thingy` only when its `source` says so.
+ * website's forms or the Thingy sign-in page. A `/auth` call is `thingy`
+ * only when its `source` says so.
  */
-export type TurnstileSite = 'weekly' | 'thingy' | 'mcp';
+export type TurnstileSite = 'weekly' | 'thingy';
 /** A site with a mode of its own, or one that is exempt (`TURNSTILE_EXEMPT_SITES`). */
 export type TurnstileCheckSite = TurnstileSite | 'release-notes';
 /** check: the address check that signs a reader in (or tells the form to subscribe). */
-export type TurnstileSurface = 'subscribe' | 'resend' | 'check' | 'mcp_signin';
+export type TurnstileSurface = 'subscribe' | 'resend' | 'check';
 /**
  * pass / fail: Cloudflare's answer. missing: the page sent no token.
  * error: Cloudflare could not be asked. unconfigured: no secret key.
@@ -171,7 +169,7 @@ export function turnstileMode(site?: TurnstileCheckSite): TurnstileMode {
 
 /** Every site's mode, for the digest's note. */
 export function turnstileModes(): Record<TurnstileSite, TurnstileMode> {
-  return { weekly: turnstileMode('weekly'), thingy: turnstileMode('thingy'), mcp: turnstileMode('mcp') };
+  return { weekly: turnstileMode('weekly'), thingy: turnstileMode('thingy') };
 }
 
 /**
@@ -200,9 +198,9 @@ export function turnstileSiteForSource(source: string): TurnstileCheckSite {
  *   `headless` (a browser driven by a script), `script` (an HTTP library or
  *   a command-line tool, our own servers included), `bot` (a crawler that
  *   says so), `empty` (no user agent) or `other`.
- * - `origin`: `listed` (one of the stack's `AllowedOrigin` pages or the
- *   Librarian itself), `other` (a page we do not know) or `none` (no Origin
- *   header, which a browser always sends on these posts).
+ * - `origin`: `listed` (one of the stack's `AllowedOrigin` pages), `other`
+ *   (a page we do not know) or `none` (no Origin header, which a browser
+ *   always sends on these posts).
  */
 export function turnstileClient(event: LibrarianHttpEvent | null | undefined) {
   const headers = normalizeHeaders(event?.headers || {});
@@ -220,7 +218,7 @@ export function turnstileClient(event: LibrarianHttpEvent | null | undefined) {
   else if (/^Mozilla\/5\.0 /.test(ua) && /(AppleWebKit|Gecko|Firefox|Chrome|Safari)\//.test(ua)) client = 'browser';
   else client = 'other';
   const raw = String(headers.origin || '').trim();
-  const listed = [...allowedOrigins(), oauthIssuer()];
+  const listed = allowedOrigins();
   const origin: 'listed' | 'other' | 'none' = !raw ? 'none' : listed.includes(raw) ? 'listed' : 'other';
   return { client, origin };
 }
@@ -253,41 +251,6 @@ export function turnstileTokenFrom(body: Record<string, unknown> | null | undefi
   return String(raw || '')
     .trim()
     .slice(0, 2048);
-}
-
-/** What a server-drawn page said about its widget, for the log only (never trusted). */
-export interface TurnstileClientReport {
-  client_reason?: string;
-  client_wait_ms?: number;
-  client_page_ms?: number;
-}
-
-/**
- * The page's own words from a form drawn with the widget (the MCP connector's
- * email step, auth/authorize-turnstile.mts): `turnstile_reason` (why there is
- * no token: `no-script`, `no-widget`, `script-blocked`, `solving-timeout`,
- * `error:<code>` and the rest; anything not shaped like one is `other`),
- * `turnstile_wait_ms` and `turnstile_page_ms`. Since 2026-12-02 the wait is
- * how long the widget held the button from the page being drawn (the time
- * the widget took), and the page time is how long the page had been open at
- * the press. Kept small: a reason of at most 40 safe characters, times as
- * whole milliseconds up to ten minutes. They go to the log line and nowhere
- * else, and never change a verdict.
- */
-export function turnstileClientReport(body: Record<string, unknown> | null | undefined): TurnstileClientReport {
-  const text = (key: string) => String(body?.[key] ?? '').trim();
-  const ms = (key: string) => {
-    const value = text(key);
-    return /^[0-9]{1,9}$/.test(value) ? Math.min(Number(value), 600_000) : undefined;
-  };
-  const reason = text('turnstile_reason');
-  const wait = ms('turnstile_wait_ms');
-  const page = ms('turnstile_page_ms');
-  return {
-    ...(reason ? { client_reason: /^[a-z0-9:-]{1,40}$/.test(reason) ? reason : 'other' } : {}),
-    ...(wait !== undefined ? { client_wait_ms: wait } : {}),
-    ...(page !== undefined ? { client_page_ms: page } : {})
-  };
 }
 
 /** The day a check counts toward, in Central time (the digest's day). */
@@ -420,7 +383,7 @@ export type TurnstileSurfaceStats = Partial<Record<TurnstileSurface, Partial<Rec
  */
 export type TurnstileStats = Partial<Record<TurnstileCheckSite | 'unknown', TurnstileSurfaceStats>>;
 
-const STATS_FIELD = /^(?:(weekly|thingy|mcp|release-notes|unknown)_)?(subscribe|resend|check|mcp_signin)_([a-z]+)$/;
+const STATS_FIELD = /^(?:(weekly|thingy|release-notes|unknown)_)?(subscribe|resend|check)_([a-z]+)$/;
 
 /** One day's tally: `{ weekly: { subscribe: { pass: 3, fail: 1 } }, ... }`. */
 export async function readTurnstileStats(day: string, db: Db = dynamodb) {
@@ -495,8 +458,6 @@ export async function checkTurnstile(
     site?: TurnstileCheckSite;
     /** What the caller said it was, for the log: a listed `source`, `none` or `unlisted` (never free text). */
     source?: string;
-    /** The page's own words (`turnstileClientReport`), logged as they are; never part of the verdict. */
-    report?: TurnstileClientReport;
   },
   deps: Deps = {}
 ): Promise<TurnstileVerdict> {
@@ -526,7 +487,6 @@ export async function checkTurnstile(
       reused,
       codes,
       email_hash: input.emailHash,
-      ...(input.report || {}),
       ...extra
     });
     return verdict;

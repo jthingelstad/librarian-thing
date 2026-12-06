@@ -19,9 +19,9 @@ import { emailHash, normalizeEmail, stableHash } from './session.mjs';
 import { dynamoNumber, dynamoString } from './user-conversations.mjs';
 import { authProfile, getUserMemory } from './user-memory.mjs';
 
-// Magic-link/code login machinery shared by the Thingy /auth actions and the
-// OAuth /authorize flow. Extracted from auth/handler.mts so oauth-routes can
-// reuse it without importing the handler (which would create an import cycle).
+// Magic-link/code login machinery for the Thingy /auth actions. Extracted
+// from auth/handler.mts when the Librarian's own MCP (retired 2026-12-06)
+// shared it with its OAuth /authorize flow.
 
 const MAGIC_LINK_RATE_LIMIT_MAX = 6;
 export const MAGIC_CODE_MAX_ATTEMPTS = 5;
@@ -105,8 +105,7 @@ async function storeMagicLink({
 }
 
 // Rate limit + magic row + pending-code row + email send. Returns a structured
-// result so both the /auth JSON action and the OAuth authorize HTML flow can
-// shape their own responses.
+// result so the /auth JSON actions can shape their own responses.
 export async function sendLoginCodeEmail({
   email,
   subscriber,
@@ -184,8 +183,7 @@ export async function sendLoginCodeEmail({
 }
 
 // Shared one-shot redemption used by the link (login_token), the emailed code
-// (action verify_code), and the OAuth authorize code step - all burn the same
-// magic row.
+// (action verify_code) - both burn the same magic row.
 export async function redeemMagicRowByTokenHash(
   tokenHash: string,
   event: LibrarianHttpEvent

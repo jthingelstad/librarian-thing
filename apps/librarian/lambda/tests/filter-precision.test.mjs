@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ARCHIVE_TOOLS, GET_SOURCE_RESULT_CHARS } from '../dist/shared/archive-tools.mjs';
 import { yearlyContentSignals } from '../dist/shared/corpus-stats.mjs';
-import { MCP_RESULT_MAX_CHARS, renderToolResultText, validateToolArguments } from '../dist/shared/mcp.mjs';
+import { MCP_RESULT_MAX_CHARS, renderToolResultText, validateToolArguments } from '../dist/shared/tool-door.mjs';
 import { primeCorpusCachesForTests } from '../dist/shared/retrieval.mjs';
 
 // Every issue carries the label, as detect_topics files nearly every issue

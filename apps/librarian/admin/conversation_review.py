@@ -9,6 +9,11 @@ external client's prompt, final synthesis, or feedback is available.
 ``mcp-census`` aggregates the same MCP rows per tool, client and surface and
 prints argument keys, never values.
 
+Since 2026-12-06 the tool-call rows here are the WebMCP page tools' (``/tools``,
+surface ``web``) only: the Librarian's own MCP retired, and its ``mcp`` rows
+were swept. The thingelstad.com MCP (mcp.thingelstad.com) keeps its own audit
+in its own table, which this script does not read.
+
 Raw output is private reader evidence. Keep it in the active Codex run only;
 never paste it into commits, issues, automation memory, or run summaries.
 """
@@ -585,8 +590,8 @@ def mcp_surface(item: dict[str, Any]) -> str:
 
 
 def mcp_client(item: dict[str, Any]) -> dict[str, str]:
-    # The OAuth client behind an MCP call. Web (/tools) rows have no OAuth
-    # client, and rows written before 2026-09-29 did not record one.
+    # The OAuth client behind a call of the Librarian's retired MCP. Web
+    # (/tools) rows, the only ones written since 2026-12-06, have none.
     return {
         "client_id": str(item.get("client_id") or ""),
         "client_name": str(item.get("client_name") or ""),
@@ -706,8 +711,8 @@ def mcp_detail_record(
             "final_answer_available": False,
             "feedback_available": False,
             "note": (
-                "The thingelstad.com MCP server does not receive the external client's prompt, final "
-                "synthesis, or reader feedback; do not infer final-answer quality from this record."
+                "The Librarian does not receive the calling agent's prompt, final synthesis, or "
+                "reader feedback; do not infer final-answer quality from this record."
             ),
         },
     }
@@ -854,8 +859,8 @@ def collect_mcp_census(
         "scan_truncated": scan_truncated,
         "notes": [
             "distinct_readers excludes the owner; owner_calls and reader_calls split every count.",
-            "(web) groups /tools calls, which have no OAuth client; (unrecorded) groups MCP calls "
-            "written before client_id was recorded (2026-09-29).",
+            "(web) groups /tools calls, which have no OAuth client. The Librarian's own MCP retired "
+            "on 2026-12-06; the thingelstad.com MCP's calls are in its own table, not here.",
             "p95 is nearest-rank; with few calls it equals the max.",
         ],
         **mcp_census_record(filtered_items, configured_owner_hash=configured_owner_hash),

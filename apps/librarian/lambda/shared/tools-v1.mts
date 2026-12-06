@@ -30,7 +30,7 @@ import {
   renderToolCallResult,
   toolFailureResult,
   validateToolArguments
-} from './mcp.mjs';
+} from './tool-door.mjs';
 import { serverVersion } from './prompts.mjs';
 
 type JsonRecord = Record<string, unknown>;

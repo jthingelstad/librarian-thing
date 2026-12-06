@@ -101,7 +101,14 @@
 // it; it carries link_id, link_url (the page it saved), host, link_type,
 // tags, note_voice and shared_in_issues. A request without link is answered
 // as before (additive).
-export const LIBRARIAN_CONTRACT_VERSION = '4.19.0';
+// 4.20.0: the Librarian's own MCP retired (2026-12-06; the thingelstad.com
+// MCP at mcp.thingelstad.com replaced it). The /memory actions mcp_connections,
+// mcp_disconnect, mcp_clients, mcp_register_client, mcp_delete_client and
+// mcp_log are gone (an unsupported action is a 400), and the account quota
+// drops mcp_used and mcp_max, which were optional. No client reads any of them:
+// Thingy's MCP panels left before this, and its MCP meter with it. A minor
+// version, not a major, so no Thingy tab open across the deploy is refused.
+export const LIBRARIAN_CONTRACT_VERSION = '4.20.0';
 // Majors the server still answers for. 2.x clients predate the chat
 // streamline (curiosity map + experiences removed); 3.x tabs open before
 // the share release still list/get/chat fine (their mail button 400s).
@@ -275,70 +282,9 @@ const quotaOverview = object({
   unlimited: boolean,
   chat_used: number,
   chat_max: { anyOf: [number, { type: 'null' }] },
-  mcp_used: number,
-  mcp_max: { anyOf: [number, { type: 'null' }] },
   turns_today: number,
   tokens_today: number
 });
-const mcpConnection = object(
-  {
-    id: string,
-    client_id: string,
-    client_name: string,
-    connected_at: string,
-    last_authorized_at: string,
-    last_used_at: string,
-    call_count: number,
-    expires_at: string
-  },
-  ['id', 'client_id', 'client_name', 'connected_at']
-);
-const mcpClientSettings = object(
-  {
-    client_id: string,
-    // Always empty: clients are public. The form's secret field stays blank.
-    client_secret: string,
-    authorization_url: string,
-    token_url: string,
-    mcp_url: string,
-    scope: string,
-    pkce: boolean
-  },
-  ['client_id', 'authorization_url', 'token_url', 'mcp_url', 'scope', 'pkce']
-);
-const mcpRegisteredClient = object(
-  {
-    client_id: string,
-    client_name: string,
-    redirect_uri: string,
-    created_at: string,
-    // Renewed whenever the app signs in or refreshes.
-    expires_at: string,
-    connection_count: number,
-    settings: ref('mcpClientSettings')
-  },
-  ['client_id', 'client_name', 'redirect_uri', 'settings']
-);
-const mcpLogEntry = object(
-  {
-    request_id: string,
-    created_at: string,
-    tool_name: string,
-    status: string,
-    duration_ms: number,
-    result_chars: number,
-    response_truncated: boolean,
-    // 'mcp' (an OAuth connection) or 'web' (the WebMCP page tools).
-    surface: string,
-    client_id: string,
-    client_name: string,
-    // Empty on rows recorded before 4.13.0 and on 'web' rows.
-    connection_id: string,
-    arguments: object({}),
-    server_version: string
-  },
-  ['request_id', 'created_at', 'tool_name', 'status', 'surface']
-);
 const chatModel = object({ id: string, label: string, premium: boolean }, ['id', 'label']);
 const accountOverview = object({
   first_seen_at: string,
@@ -417,10 +363,6 @@ export const LIBRARIAN_CONTRACT = {
     quotaOverview,
     chatModel,
     accountOverview,
-    mcpConnection,
-    mcpClientSettings,
-    mcpRegisteredClient,
-    mcpLogEntry,
     apiResponse: object(apiProperties),
     apiError: object({ error: string, message: string, errorMessage: string, request_id: string, requestId: string }),
     streamBase: object(streamProperties)
@@ -459,26 +401,7 @@ export const LIBRARIAN_CONTRACT = {
       )
     },
     '/feedback': endpoint(),
-    '/memory': endpoint({
-      mcp_connections: object({ connections: arrayOf(ref('mcpConnection')), retention_days: number }, ['connections']),
-      mcp_disconnect: object({ ok: boolean, connections: arrayOf(ref('mcpConnection')) }, ['ok']),
-      mcp_clients: object({ clients: arrayOf(ref('mcpRegisteredClient')), max_clients: number }, ['clients']),
-      mcp_register_client: object(
-        { client: ref('mcpRegisteredClient'), clients: arrayOf(ref('mcpRegisteredClient')) },
-        ['client']
-      ),
-      mcp_delete_client: object(
-        {
-          ok: boolean,
-          clients: arrayOf(ref('mcpRegisteredClient')),
-          connections: arrayOf(ref('mcpConnection'))
-        },
-        ['ok']
-      ),
-      mcp_log: object({ entries: arrayOf(ref('mcpLogEntry')), next_cursor: string, retention_days: number }, [
-        'entries'
-      ])
-    }),
+    '/memory': endpoint(),
     // SSE agent loop. The response body is the stream_events sequence below;
     // request fields are listed here so removing one is a contract change.
     '/chat': {

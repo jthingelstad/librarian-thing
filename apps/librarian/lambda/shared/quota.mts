@@ -3,14 +3,14 @@ import { dynamodb } from './aws-clients.mjs';
 import { logEvent } from './logging.mjs';
 
 // Per-user daily budget pools, independent per surface (Jamie's design
-// call: chat and MCP each get their own pool so neither can exhaust the
-// budget or starve the other). Chat counts agent turns - the expensive
-// Claude-loop unit. MCP counts tool invocations - no Claude calls, so the
-// pool is wider. Rate limits smooth bursts; these cap total daily spend.
+// call: each surface gets its own pool so none can exhaust the budget or
+// starve another). Chat counts agent turns - the expensive Claude-loop
+// unit. Rate limits smooth bursts; these cap total daily spend. (The
+// Librarian's own MCP had a pool here until it retired on 2026-12-06;
+// mcp.thingelstad.com keeps its own quotas.)
 export const DEFAULT_CHAT_DAILY_QUOTA = 50;
-export const DEFAULT_MCP_DAILY_QUOTA = 500;
-// Browser page agents via /tools (WebMCP). Own pool so a page agent can
-// never starve the reader's real MCP connectors.
+// Browser page agents via /tools (WebMCP). Tool invocations, no Claude
+// calls, so the pool is wider than chat's.
 export const DEFAULT_WEB_TOOLS_DAILY_QUOTA = 200;
 // Guest chat (no sign-in). Per-visitor taste plus a global fail-closed
 // circuit breaker - guests spend real Bedrock dollars with no account, so
@@ -28,11 +28,6 @@ const QUOTA_TTL_SECONDS = 2 * 24 * 60 * 60;
 export function chatDailyQuota() {
   const value = Number(process.env.CHAT_DAILY_QUOTA || DEFAULT_CHAT_DAILY_QUOTA);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_CHAT_DAILY_QUOTA;
-}
-
-export function mcpDailyQuota() {
-  const value = Number(process.env.MCP_DAILY_QUOTA || DEFAULT_MCP_DAILY_QUOTA);
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_MCP_DAILY_QUOTA;
 }
 
 export function webToolsDailyQuota() {

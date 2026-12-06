@@ -1246,7 +1246,7 @@ async function toolGetSection(input: ToolArgs = {}) {
 // The body gets the room the rest of the record leaves under the result
 // cap, up to 30K: wt-274's 80 links (24K) plus a flat 30K body overflowed
 // and was cut structurally. GET_SOURCE_RESULT_CHARS is MCP_RESULT_MAX_CHARS
-// (48,000, shared/mcp.mts) less the applied echo, server_version and
+// (48,000, shared/tool-door.mts) less the applied echo, server_version and
 // body_note. 96 issues run longer than 30K and say so (body_truncated).
 export const GET_SOURCE_RESULT_CHARS = 46000;
 const GET_SOURCE_BODY_MAX_CHARS = 30000;

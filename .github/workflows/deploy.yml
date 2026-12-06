@@ -271,7 +271,7 @@ jobs:
           # rerank-free run checks, and the rest of it is Thingy's words.
           # tests/test_corpus_gate.py holds this list to the eval's imports.
           if has_change \
-            '^apps/librarian/lambda/shared/(archive-lens|archive-tools|aws-clients|corpus-loader|corpus-stats|faq|keyword-index|logging|matcher|mcp|mcp-prompts|mcp-resources|photo-view|readers|retrieval|saved-link-url|scope|source-identity|tool-evidence)\.mts$' \
+            '^apps/librarian/lambda/shared/(archive-lens|archive-tools|aws-clients|corpus-loader|corpus-stats|faq|keyword-index|logging|matcher|photo-view|readers|retrieval|saved-link-url|scope|source-identity|tool-door|tool-evidence)\.mts$' \
             '^apps/librarian/lambda/shared/faq\.json$' \
             '^apps/librarian/lambda/prompts/tool-(specs|titles)\.json$' \
             '^apps/librarian/lambda/scripts/(build|build-keyword-index|eval-completeness|eval-tools|keyword-index-coverage|load-corpora)\.mjs$' \

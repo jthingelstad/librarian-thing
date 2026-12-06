@@ -15,7 +15,6 @@ import {
   statsDay,
   turnstileAllows,
   turnstileClient,
-  turnstileClientReport,
   turnstileMode,
   turnstileModes,
   turnstileSiteForSource,
@@ -115,21 +114,20 @@ test('observe mode is the default and lets a missing token through, counted', as
   });
 });
 
-// 2026-10-20: the Weekly Thing website enforces; Thingy sign-in and the MCP
-// email step keep observing until Jamie says otherwise.
+// 2026-10-20: the Weekly Thing website enforces; Thingy sign-in keeps
+// observing until Jamie says otherwise. (The MCP email step, a third site,
+// left with the Librarian's own MCP on 2026-12-06.)
 test('the mode is per site: the weekly site enforces by default, the others observe', async () => {
   const SITE_ENV = {
     TURNSTILE_MODE: undefined,
     TURNSTILE_MODE_WEEKLY: undefined,
-    TURNSTILE_MODE_THINGY: undefined,
-    TURNSTILE_MODE_MCP: undefined
+    TURNSTILE_MODE_THINGY: undefined
   };
   await withEnv(SITE_ENV, async () => {
     assert.equal(turnstileMode(), 'observe', 'no site: the global default');
     assert.equal(turnstileMode('weekly'), 'enforce');
     assert.equal(turnstileMode('thingy'), 'observe');
-    assert.equal(turnstileMode('mcp'), 'observe');
-    assert.deepEqual(turnstileModes(), { weekly: 'enforce', thingy: 'observe', mcp: 'observe' });
+    assert.deepEqual(turnstileModes(), { weekly: 'enforce', thingy: 'observe' });
   });
   // The stack's parameter turns the weekly site back to observe.
   await withEnv({ ...SITE_ENV, TURNSTILE_MODE_WEEKLY: 'observe' }, async () => {
@@ -137,10 +135,9 @@ test('the mode is per site: the weekly site enforces by default, the others obse
     assert.equal(turnstileMode('thingy'), 'observe');
   });
   // A global setting covers every site that has no override of its own.
-  await withEnv({ ...SITE_ENV, TURNSTILE_MODE: 'enforce', TURNSTILE_MODE_MCP: 'off' }, async () => {
+  await withEnv({ ...SITE_ENV, TURNSTILE_MODE: 'enforce', TURNSTILE_MODE_THINGY: 'off' }, async () => {
     assert.equal(turnstileMode('weekly'), 'enforce');
-    assert.equal(turnstileMode('thingy'), 'enforce');
-    assert.equal(turnstileMode('mcp'), 'off');
+    assert.equal(turnstileMode('thingy'), 'off');
   });
   await withEnv({ ...SITE_ENV, TURNSTILE_MODE_WEEKLY: 'nonsense' }, async () => {
     assert.equal(turnstileMode('weekly'), 'enforce', 'an unknown value is ignored');
@@ -173,25 +170,21 @@ test('a missing token is refused on the weekly site and let through on Thingy si
     assert.equal(thingy.mode, 'observe');
     assert.equal(thingy.result, 'missing');
     assert.equal(thingy.allowed, true);
-
-    const mcp = await checkTurnstile({ token: '', event, emailHash: 'h1', surface: 'mcp_signin', site: 'mcp' }, { db });
-    assert.equal(mcp.mode, 'observe');
-    assert.equal(mcp.allowed, true);
   });
 });
 
 test('the digest names each site’s mode', () => {
   assert.equal(
-    turnstileModeNote({ weekly: 'enforce', thingy: 'observe', mcp: 'observe' }),
-    'enforcing on the weekly site; observing Thingy sign-in and MCP sign-in (nobody refused)'
+    turnstileModeNote({ weekly: 'enforce', thingy: 'observe' }),
+    'enforcing on the weekly site; observing Thingy sign-in (nobody refused)'
   );
   assert.equal(
-    turnstileModeNote({ weekly: 'enforce', thingy: 'enforce', mcp: 'enforce' }),
-    'enforcing on the weekly site, Thingy sign-in and MCP sign-in'
+    turnstileModeNote({ weekly: 'enforce', thingy: 'enforce' }),
+    'enforcing on the weekly site and Thingy sign-in'
   );
   assert.equal(
-    turnstileModeNote({ weekly: 'observe', thingy: 'off', mcp: 'observe' }),
-    'observing the weekly site and MCP sign-in (nobody refused); off for Thingy sign-in'
+    turnstileModeNote({ weekly: 'observe', thingy: 'off' }),
+    'observing the weekly site (nobody refused); off for Thingy sign-in'
   );
 });
 
@@ -360,7 +353,7 @@ test('firewall catches name their Turnstile result, and a bot run is one line', 
 
 test('observe mode lists what went ahead without passing, and the day’s tally', () => {
   // A day counted before 2026-11-28 has no sites: it reads as it always did.
-  const stats = { unknown: { subscribe: { pass: 8, fail: 2, missing: 1 }, check: { pass: 12 }, mcp_signin: {} } };
+  const stats = { unknown: { subscribe: { pass: 8, fail: 2, missing: 1 }, check: { pass: 12 } } };
   const mail = composeDigest(
     [row({ email: 'sneaky@example.com', turnstile: 'missing' }), row({ email: 'fine@example.com', turnstile: 'pass' })],
     [],
@@ -375,12 +368,12 @@ test('observe mode lists what went ahead without passing, and the day’s tally'
   assert.doesNotMatch(mail.text, /fine@example.com/);
   assert.match(
     mail.text,
-    /Turnstile yesterday \(observing the weekly site, Thingy sign-in and MCP sign-in \(nobody refused\)\): subscribe 8 passed, 2 failed, 1 no token; address check \/ sign-in 12 passed\./
+    /Turnstile yesterday \(observing the weekly site and Thingy sign-in \(nobody refused\)\): subscribe 8 passed, 2 failed, 1 no token; address check \/ sign-in 12 passed\./
   );
   assert.equal(turnstileSummary({}, 'observe'), '');
   assert.match(
-    turnstileSummary({ unknown: { subscribe: { pass: 1 } } }, { weekly: 'enforce', thingy: 'observe', mcp: 'observe' }),
-    /^Turnstile yesterday \(enforcing on the weekly site; observing Thingy sign-in and MCP sign-in \(nobody refused\)\): subscribe 1 passed\.$/
+    turnstileSummary({ unknown: { subscribe: { pass: 1 } } }, { weekly: 'enforce', thingy: 'observe' }),
+    /^Turnstile yesterday \(enforcing on the weekly site; observing Thingy sign-in \(nobody refused\)\): subscribe 1 passed\.$/
   );
 });
 
@@ -424,8 +417,8 @@ test('Release Notes’ server is its own site, never refused whatever the settin
         { db }
       );
       assert.equal(thingy.allowed, false);
-      // The mode note still lists only the three sites with a setting.
-      assert.deepEqual(Object.keys(turnstileModes()), ['weekly', 'thingy', 'mcp']);
+      // The mode note still lists only the two sites with a setting.
+      assert.deepEqual(Object.keys(turnstileModes()), ['weekly', 'thingy']);
     }
   );
   const stats = await withEnv(ENV, () => readTurnstileStats(statsDay(), db));
@@ -433,7 +426,7 @@ test('Release Notes’ server is its own site, never refused whatever the settin
   assert.deepEqual(stats.thingy, { check: { missing: 1 } });
 });
 
-test('the tally is keyed by site, and a day from before the split still reads', async () => {
+test('the tally is keyed by site, a day from before the split still reads, and the retired MCP site is dropped', async () => {
   const db = fakeDb();
   db.items.set(`turnstile#stats|2026-11-27`, {
     pk: { S: 'turnstile#stats' },
@@ -449,8 +442,7 @@ test('the tally is keyed by site, and a day from before the split still reads', 
   assert.deepEqual(stats, {
     unknown: { check: { missing: 16 }, subscribe: { pass: 3 } },
     weekly: { subscribe: { pass: 2 } },
-    'release-notes': { check: { missing: 4 } },
-    mcp: { mcp_signin: { pass: 1 } }
+    'release-notes': { check: { missing: 4 } }
   });
   assert.equal(
     turnstileSummary(
@@ -459,9 +451,9 @@ test('the tally is keyed by site, and a day from before the split still reads', 
         thingy: { check: { missing: 2 } },
         'release-notes': { check: { missing: 16 } }
       },
-      { weekly: 'enforce', thingy: 'observe', mcp: 'observe' }
+      { weekly: 'enforce', thingy: 'observe' }
     ),
-    'Turnstile yesterday (enforcing on the weekly site; observing Thingy sign-in and MCP sign-in (nobody refused)): ' +
+    'Turnstile yesterday (enforcing on the weekly site; observing Thingy sign-in (nobody refused)): ' +
       'the weekly site: subscribe 8 passed, 1 failed | Thingy sign-in: address check / sign-in 2 no token | ' +
       'Release Notes’ server (no widget, never refused): address check / sign-in 16 no token.'
   );
@@ -474,15 +466,13 @@ test('every page that draws the widget passes with its own action', async () => 
   assert.deepEqual(EXPECTED_WIDGETS, {
     'weekly.thingelstad.com': ['subscribe', 'members'],
     'www.thingelstad.com': ['subscribe'],
-    'thingy.thingelstad.com': ['thingy-signin'],
-    'librarian.thingelstad.com': ['mcp-signin']
+    'thingy.thingelstad.com': ['thingy-signin']
   });
   const seen = [
     ['weekly.thingelstad.com', 'subscribe', 'weekly'],
     ['weekly.thingelstad.com', 'members', 'weekly'],
     ['www.thingelstad.com', 'subscribe', 'weekly'],
-    ['thingy.thingelstad.com', 'thingy-signin', 'thingy'],
-    ['librarian.thingelstad.com', 'mcp-signin', 'mcp']
+    ['thingy.thingelstad.com', 'thingy-signin', 'thingy']
   ];
   await withEnv({ ...ENV, TURNSTILE_MODE: 'enforce' }, async () => {
     for (const [hostname, action, site] of seen) {
@@ -626,34 +616,12 @@ test('the client words', () => {
     'browser'
   );
   assert.equal(words({ 'user-agent': 'SomethingElse/1.0' }).client, 'other');
-  assert.equal(words({ origin: 'https://librarian.thingelstad.com' }).origin, 'listed', 'the MCP page posts to itself');
   assert.equal(words({ origin: 'https://evil.example' }).origin, 'other');
 });
 
-// 2026-12-02: a server-drawn form (the MCP email step) says why it has no
-// token and how long the widget held its button; only the log reads it.
-test('the page’s own words are kept small and never trusted', () => {
-  assert.deepEqual(turnstileClientReport({ turnstile_reason: 'script-blocked', turnstile_wait_ms: '5003' }), {
-    client_reason: 'script-blocked',
-    client_wait_ms: 5003
-  });
-  assert.deepEqual(turnstileClientReport({ turnstile_reason: 'error:110200' }), { client_reason: 'error:110200' });
-  assert.deepEqual(turnstileClientReport({ turnstile_reason: '<b>pat@example.com</b>', turnstile_wait_ms: '-4' }), {
-    client_reason: 'other'
-  });
-  assert.deepEqual(turnstileClientReport({ turnstile_wait_ms: '99999999' }), { client_wait_ms: 600000 });
-  assert.deepEqual(turnstileClientReport({ turnstile_wait_ms: '5003', turnstile_page_ms: '61000' }), {
-    client_wait_ms: 5003,
-    client_page_ms: 61000
-  });
-  assert.deepEqual(turnstileClientReport({ turnstile_page_ms: 'soon' }), {});
-  assert.deepEqual(turnstileClientReport({}), {});
-  assert.deepEqual(turnstileClientReport(null), {});
-});
-
 // 2026-12-02: a sign-in page drawn elsewhere (Thingy's) learns each site's
-// mode from the auth door's public /health, to hold or free its button as the
-// /authorize page does. The modes only: no key, secret or anything else new.
+// mode from the auth door's public /health, to hold or free its button. The
+// modes only: no key, secret or anything else new.
 test('the auth door’s /health says each sign-in page’s Turnstile mode', async () => {
   const { handler } = await import('../dist/auth/handler.mjs');
   const health = async () => {
@@ -669,21 +637,20 @@ test('the auth door’s /health says each sign-in page’s Turnstile mode', asyn
       LIBRARIAN_RUNTIME_SECRET_ID: undefined,
       TURNSTILE_MODE: undefined,
       TURNSTILE_MODE_WEEKLY: undefined,
-      TURNSTILE_MODE_THINGY: undefined,
-      TURNSTILE_MODE_MCP: undefined
+      TURNSTILE_MODE_THINGY: undefined
     },
     async () => {
       const body = await health();
-      assert.deepEqual(body.turnstile_modes, { weekly: 'enforce', thingy: 'observe', mcp: 'observe' });
+      assert.deepEqual(body.turnstile_modes, { weekly: 'enforce', thingy: 'observe' });
       assert.doesNotMatch(JSON.stringify(body), /0x4AAAA|secret/i, 'no site key or secret rides along');
     }
   );
   await withEnv(
-    { LIBRARIAN_RUNTIME_SECRET_ID: undefined, TURNSTILE_MODE_THINGY: 'enforce', TURNSTILE_MODE_MCP: 'off' },
+    { LIBRARIAN_RUNTIME_SECRET_ID: undefined, TURNSTILE_MODE_THINGY: 'enforce' },
     async () => {
       const body = await health();
       assert.equal(body.turnstile_modes.thingy, 'enforce');
-      assert.equal(body.turnstile_modes.mcp, 'off');
+      assert.equal(body.turnstile_modes.mcp, undefined);
     }
   );
 });
