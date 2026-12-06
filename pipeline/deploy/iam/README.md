@@ -71,9 +71,8 @@ accidentally attaching a legacy broad policy cannot increase its permissions.
 `deploy.json` grants nothing on the publishing bus. Its
 `PublishingArrivalReceipts` statement (`librarian` or `thingy`, `received` or
 `ping`), applied on 2026-11-02 for Sync's arrival receipts, was removed from
-the source when Sync was retired on 2026-12-05. The live policy keeps it until
-an administrator runs `setup-oidc.sh deploy-policy`; until then `verify`
-reports deploy policy drift, and nothing uses the grant.
+the source when Sync was retired on 2026-12-05, and from the live policy on
+2026-12-06 with `setup-oidc.sh deploy-policy` (version v9; `verify` clean).
 The service role and boundaries are installed directly in this personal AWS
 account; they do not introduce an additional infrastructure stack.
 
