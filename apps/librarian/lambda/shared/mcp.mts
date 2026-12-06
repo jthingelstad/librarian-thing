@@ -351,8 +351,8 @@ export function invalidArgumentsRecord(name: string, problems: string[]): JsonRe
 }
 
 /** The isError result for arguments that fail validation. */
-export function invalidArgumentsResult(name: string, problems: string[]) {
-  return renderToolCallResult(name, invalidArgumentsRecord(name, problems));
+export function invalidArgumentsResult(name: string, problems: string[], options: RenderOptions = {}) {
+  return renderToolCallResult(name, invalidArgumentsRecord(name, problems), options);
 }
 
 // ── Rendering under the cap ────────────────────────────────────────────
@@ -543,21 +543,32 @@ function absoluteUrls(value: unknown, key = ''): unknown {
 // next step; anything else is stamped with server_version, its urls made
 // absolute, and fitted under the cap. structured is the same result as an
 // object, for MCP's structuredContent; error results carry none.
+// tools/v1 callers (the thingelstad.com MCP) render under their own budget
+// and stamp their own version: the result is theirs to serve. Every other
+// door takes the defaults.
+export interface RenderOptions {
+  maxChars?: number;
+  version?: string;
+}
+
 export function renderToolCallResult(
   name: string,
-  invoked: unknown
+  invoked: unknown,
+  options: RenderOptions = {}
 ): { text: string; truncated: boolean; isError: boolean; structured?: JsonRecord } {
+  const version = options.version || serverVersion();
+  const maxChars = options.maxChars || MCP_RESULT_MAX_CHARS;
   const record =
     invoked && typeof invoked === 'object' && !Array.isArray(invoked)
       ? (absoluteUrls(invoked) as JsonRecord)
       : { result: invoked ?? null };
   if (typeof record.error === 'string' && record.error) {
-    const text = JSON.stringify({ ...toolErrorRecord(record), server_version: serverVersion() });
+    const text = JSON.stringify({ ...toolErrorRecord(record), server_version: version });
     return { text, truncated: false, isError: true };
   }
   const { text, truncated, tooLarge } = fitToCap(
-    { ...record, server_version: serverVersion() },
-    MCP_RESULT_MAX_CHARS,
+    { ...record, server_version: version },
+    maxChars,
     narrowingHint(name),
     PAGED_LISTS[name]
   );
@@ -566,11 +577,15 @@ export function renderToolCallResult(
 }
 
 /** A tool that threw: the isError result, naming only the error class. */
-export function toolFailureResult(name: string, error: unknown) {
-  return renderToolCallResult(name, {
-    error: `Tool ${name} failed: ${error instanceof Error ? error.constructor.name : 'error'}`,
-    code: 'internal_error'
-  });
+export function toolFailureResult(name: string, error: unknown, options: RenderOptions = {}) {
+  return renderToolCallResult(
+    name,
+    {
+      error: `Tool ${name} failed: ${error instanceof Error ? error.constructor.name : 'error'}`,
+      code: 'internal_error'
+    },
+    options
+  );
 }
 
 // Kept for callers that only want the text.

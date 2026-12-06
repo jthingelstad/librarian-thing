@@ -107,6 +107,18 @@ minor, breaking changes are major, and pinned tests on both sides.
 - **Stays in the Librarian:** every archive tool, its spec text (the Librarian
   knows what its tools do) and its eval gate.
 
+**As built (phase 1, 2026-12-06): rendering stayed in the Librarian.** The
+structural cut is tool knowledge: which list pages, the narrowing hint for each
+tool, `next_offset`, the absolute URLs. Written again in the MCP it would drift
+from the tools it describes. So `call` takes `render: {max_chars,
+server_version}` from the MCP and returns the rendered text and
+`structuredContent` under that budget, stamped with the MCP's version; the MCP
+still decides the budget and serves the result as is. `call` also returns an
+`outcome` (`ok`, `tool_error`, `invalid_arguments`, `failed`), so the MCP spends
+no quota on a call whose arguments were refused. The contract is in
+`apps/librarian/lambda/shared/tools-v1.mts`, and `apps/librarian/AGENTS.md`
+("tools/v1") describes it.
+
 **What this buys.** A protocol revision, a new sign-in method, MCP Apps or a
 registry listing becomes a deploy of a small repo, not a Librarian release
 behind the corpus gate. The MCP can later front other backends through their own
@@ -329,7 +341,7 @@ spans both stacks.
    from Jamie's inbox.
 1. **The Librarian's `tools/v1` contract** (librarian-thing PR, deploy). It has
    tests pinning list and call, IAM auth and the caller fields. Nothing changes
-   for any reader.
+   for any reader. Built 2026-12-06.
 2. **The new project** (new repo, PRs reviewed by Codex). It contains:
    - the stack, DNS and certificate;
    - the dual-era server over `tools/v1`;
