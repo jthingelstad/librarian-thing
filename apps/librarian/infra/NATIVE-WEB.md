@@ -90,16 +90,13 @@ projects-sysadmin's shared `edge` web ACL (count mode), from the export
 `/librarian/web-access`, kept 24 months (731 days), with no client IP, query
 string or path (`/share/{token}` carries a share token). External requests
 forward no cookies or X-Thingy-Origin, and `/tools` remains outside this door.
-The one exception is the `/authorize` behavior, first in the list:
-`NativeAuthorizeRequestPolicy` forwards exactly `thingy_email`, the remembered
-sign-in email, so the page can prefill it and the consent response's Set-Cookie
-reaches the browser (CloudFront strips Set-Cookie where no cookie is forwarded).
-It never forwards the web session cookie. The authorization query function
-normalizes form-encoded spaces while preserving literal pluses and repeated
-values. `/mcp` alone adds the `WWW-Authenticate` challenge naming the protected
-resource metadata (`McpChallengeHeaders`), which the Lambda origin's own answer
-does not keep; it never overrides a challenge the server sends.
-The auth origin's behaviors (the default and `/authorize`) use
+Until 2026-12-06 the `/authorize` behavior forwarded exactly `thingy_email`
+and `/mcp` added a `WWW-Authenticate` challenge (`McpChallengeHeaders`); both
+behaviors, the policy, the authorization query function and the challenge
+policy went with the Librarian's own MCP, so those paths reach the default
+behavior and the auth door's moved answers (`apps/librarian/AGENTS.md`, "The
+retired MCP").
+The auth origin's default behavior uses
 `NativeCompressedCachePolicy` with compression on; archive behaviors keep
 `NativeExternalCachePolicy` with compression off so SSE is never buffered.
 User-Agent is forwarded by both origin request policies and is in no cache
@@ -121,16 +118,17 @@ Run `AGENT-TEAM/scripts/verify.sh`, both CloudFormation schema checks, Thingy's
 web/infra gates and browser smoke. Cover actual HTTP handling, request isolation,
 secure cookies, raw OAuth queries, refusal headers, SSE backpressure/cancellation,
 CORS, corpus single-flight failure/retry, and exact retrieval behavior. Run live
-retrieval goldens and read-only OAuth/MCP probes after deployment. Never sign in,
+retrieval goldens and read-only probes after deployment (the retired `/mcp`
+and OAuth addresses answer 410/400/404 without a redirect). Never sign in,
 send email, modify conversations or create reader records as production QA.
 
 This stack has one CloudWatch alarm since 2026-11-03:
 `weekly-thing-librarian-sign-in-failures` (`LibrarianSignInFailuresAlarm`),
 web-auth's live-endpoint `HTTPResponseStatusClass5XX`, at least one in two of
 twelve five-minute windows, missing data not breaching. Every sign-in step
-that fails on our side, on `/auth` or the MCP connector's `/authorize` pages,
-answers a 5xx (Buttondown lookup on request or redeem, the sign-in email, the
-runtime secret, anything unhandled; `/authorize` renders its usual page with a
-502); correct refusals never do. Application metric filters follow the native log groups; archive 5xx,
+that fails on our side on `/auth` answers a 5xx (Buttondown lookup on request
+or redeem, the sign-in email, the runtime secret, anything unhandled; the MCP
+connector's `/authorize` pages did too until 2026-12-06); correct refusals
+never do. Application metric filters follow the native log groups; archive 5xx,
 capacity and rate are standard Lambda Web metrics with no alarm.
 Web Function control-plane Active state does not establish HTTP readiness.
