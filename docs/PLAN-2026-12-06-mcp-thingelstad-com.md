@@ -27,6 +27,18 @@ answered the first round of calls the same day:
 5. **Renamed.** `serverInfo.name` changes from `librarian` to `thingelstad`
    (section 5 explains why that name).
 
+The second round, the same day:
+
+- **A.** The new repo is public.
+- **B.** The first two MCP Apps are the source card and the photo strip.
+- **C.** The MCP Registry listing comes after phase 4.
+- **D.** SES goes ahead ("Approved: add SES DKIM and bounce.thingelstad.com MAIL
+  FROM records to the thingelstad.com zone stack, apex SPF unchanged"). Phase 0
+  is done; section 3 has what was built.
+- **thingelstad.com has four senders**, all to be kept: Fastmail (people),
+  Buttondown through Mailgun and Postmark (the newsletter), and now SES (sites
+  and services). `mcp@thingelstad.com` is handled in Fastmail.
+
 ## In one paragraph
 
 The thingelstad.com MCP becomes its own project. It gets its own repo
@@ -138,36 +150,41 @@ stack's runtime secret.
 - **Not carried.** Thingy's MCP panel and `delete_profile`'s MCP sweep. Thingy
   points to `mcp.thingelstad.com` instead.
 
-## 3. Mail: SES for thingelstad.com
+## 3. Mail: SES for thingelstad.com (done 2026-12-06)
 
-SES already sends in production for poapkings.com, roadsignmath.xyz and
-yourversionnumber.com: 50,000 a day, healthy. thingelstad.com becomes the fourth
-domain identity.
+SES already sent in production for poapkings.com, roadsignmath.xyz and
+yourversionnumber.com: 50,000 a day, healthy. thingelstad.com is now the fourth
+domain identity. It joins Fastmail and Buttondown (Mailgun and Postmark), which
+both stay.
 
-- **Owner.** A small projects-sysadmin stack, `mail-thingelstad-com`. It holds
-  the SES domain identity with Easy DKIM (RSA 2048), the custom MAIL FROM domain
-  `bounce.thingelstad.com`, and one configuration set. The domain is shared:
-  Thingy's codes can move to it next. So no single site's stack should own the
-  identity.
-- **DNS.** In `dns-thingelstad-com-stack.yaml`, under `MailRecords`, which needs
-  Jamie's approval line:
-  - three `<token>._domainkey` CNAMEs to `dkim.amazonses.com`;
+- **Owner.** The `EmailIdentity` resource in projects-sysadmin's
+  `dns-thingelstad-com-stack.yaml` (commit a4ab2d7). It uses Easy DKIM (RSA
+  2048) and MAIL FROM `bounce.thingelstad.com`. It has no configuration set yet,
+  like the other three domains. It lives in the zone stack, not a new stack:
+  the domain is shared, so no site stack should own it, and projects-sysadmin
+  adds no stack without a concrete need.
+- **DNS.** In the zone stack's `MailRecords`:
+  - three `<token>._domainkey` CNAMEs to `dkim.amazonses.com`, taken from the
+    identity's attributes;
   - `bounce` MX `10 feedback-smtp.us-east-1.amazonses.com`;
   - `bounce` TXT `v=spf1 include:amazonses.com -all`.
 
   The explicit `bounce` MX overrides the zone's wildcard `*` MX for that name.
+  SES reported DKIM `SUCCESS` and MAIL FROM `SUCCESS`. 8.8.8.8, 1.1.1.1 and
+  9.9.9.9 answered the new records, and the apex MX, SPF and DMARC were
+  unchanged.
 - **The apex SPF stays as it is.** SES mail passes DMARC (`p=reject`, relaxed)
   on its aligned DKIM signature and on SPF through `bounce`, so
   `v=spf1 … -all` is not touched.
 - **Sending.** The MCP role gets `ses:SendEmail` on the identity, conditioned on
   `ses:FromAddress` = `mcp@thingelstad.com`.
-- **Replies.** Fastmail still receives thingelstad.com mail. Jamie adds
-  `mcp@thingelstad.com` as a Fastmail alias, so a reply lands somewhere. Jamie
-  does this by hand.
+- **Replies.** Fastmail receives thingelstad.com mail, and `mcp@thingelstad.com`
+  is handled there.
+- **Not yet checked.** A real send from SES to Jamie's inbox, confirming that
+  DKIM and DMARC pass in the headers. This happens in phase 2 with the first
+  sign-in code, or earlier if Jamie wants a test message.
 - **Follow-up, not in this plan.** Move the Librarian's `thingy@` codes and
-  magic links from Fastmail JMAP to SES as well. Separately, Jamie may want to
-  check whether the Postmark and Mailgun entries in the apex SPF still send
-  anything; they look like leftovers. Changing them is a mail-record change.
+  magic links from Fastmail JMAP to SES as well.
 
 ## 4. Next gen: the best MCP we can have
 
@@ -300,16 +317,16 @@ spans both stacks.
 | links.thingelstad.xyz | `THINGELSTAD_MCP` and the `/mcp/` pointer page |
 | thingelstad.xyz | A new thing for the MCP; the Thingy and Linking Things records' links |
 | shared | A `sites.json` entry (`mcp`, out of the strip); the MCP rows in `flows.json` |
-| projects-sysadmin | `mail-thingelstad-com` stack; zone records (`mcp` alias, ACM validation, SES DKIM, `bounce`); `ssl-hosts.toml`; edge WAF on the new distribution (the `/register` rule moves with it); `AWS-ACCOUNT.md` |
+| projects-sysadmin | SES identity and records (done); zone records (`mcp` alias, ACM validation); `ssl-hosts.toml`; edge WAF on the new distribution (the `/register` rule moves with it); `AWS-ACCOUNT.md` |
 | otto-ops | The Grafana `edge-waf`, `publishing` and `websites` dashboards |
 | Outside git | The Turnstile widget; the Fastmail `mcp@` alias; the Buttondown API key in the runtime secret; a Tinylytics site for the pages (never on the OAuth pages); Jamie's clients: claude.ai, Claude Code, Codex, ChatGPT, OpenClaw and DevOps Agent |
 | Unchanged | WT Builder `/retrieve`; weekly's forms; the blog signup form; Release Notes' membership check; Thingy chat and its WebMCP `/tools` |
 
 ## Phases
 
-0. **SES for thingelstad.com** (projects-sysadmin, Jamie's approval line for the
-   mail records). The identity is verified and a test send to Jamie's inbox
-   passes DKIM and DMARC.
+0. **SES for thingelstad.com: done 2026-12-06** (projects-sysadmin a4ab2d7).
+   The identity is verified. A real send's DKIM and DMARC are still to be read
+   from Jamie's inbox.
 1. **The Librarian's `tools/v1` contract** (librarian-thing PR, deploy). It has
    tests pinning list and call, IAM auth and the caller fields. Nothing changes
    for any reader.
@@ -329,15 +346,7 @@ spans both stacks.
 5. **Next-gen extras in the new repo:** MCP Apps (call B), the registry listing
    (call C), completions and the AI catalog.
 
-## Calls still open
+## Calls
 
-- **A. Repo visibility.** Public like librarian-thing (recommended), or private.
-- **B. The first two MCP Apps.** I recommend the source card and the photo
-  strip. They are the most used today (`get_source`, `media_search`,
-  `view_photo`) and gain the most from rendering.
-- **C. Public listing in the MCP Registry** as `com.thingelstad/mcp`. I
-  recommend it once phase 4 is done. It makes the server findable by anyone,
-  and the subscriber gate still decides who gets in. The verification TXT on
-  the apex is a zone change that needs your approval line.
-- **D. The SES DNS change** (phase 0). Approval line:
-  `Approved: add SES DKIM and bounce.thingelstad.com MAIL FROM records to the thingelstad.com zone stack, apex SPF unchanged`.
+All answered on 2026-12-06 (see "Decided"). Calls that come up while the
+phases are built go here.
