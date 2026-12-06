@@ -152,7 +152,7 @@ test('on_this_day returns the date year and past years, newest first, across all
       [2019, 7]
     ]
   );
-  assert.equal(out.years[0].items[0].id, 'wt-350', "what Jamie published on the date itself is on this day");
+  assert.equal(out.years[0].items[0].id, 'wt-350', 'what Jamie published on the date itself is on this day');
   const [wt] = out.years[2].items;
   assert.deepEqual(
     { id: wt.id, label: wt.label, url: wt.url, excerpt: wt.excerpt },
@@ -163,10 +163,11 @@ test('on_this_day returns the date year and past years, newest first, across all
       excerpt: 'Jamie on tidepools and the fall.'
     }
   );
+  // Alt is the photo's text; the vision description shows only where there
+  // is no alt (review 2026-12-06: descriptions contradicted alts).
   assert.deepEqual(wt.photo, {
     url: 'https://files.thingelstad.com/weekly-thing/300/cover.jpg',
-    alt: 'A tidepool',
-    description: 'A rocky tidepool at low tide.'
+    alt: 'A tidepool'
   });
   const blog = out.years[3].items;
   assert.equal(blog[0].id, 'blog-987');

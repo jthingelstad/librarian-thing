@@ -621,3 +621,47 @@ test('matchesFilters still reads a reference row like any other', () => {
   assert.equal(matchesFilters(site, {}), true);
   assert.equal(matchesFilters(site, { yearRange: [2017, 2017] }), false);
 });
+
+// Review 2026-12-06: with source_kind link the reference base crowded the
+// requested source out. A named source_kind now holds results to that
+// source; the reference passages that ranked with it come back apart, in
+// reference (at most 3), and source_kind link leaves the base out.
+const REFERENCE_KINDS = new Set(['site_page', 'faq', 'thing', 'document', 'page']);
+const isReferenceResult = (item) =>
+  REFERENCE_KINDS.has(item.source_kind) || /^(?:site-|faq|thing-|doc-|page-)/.test(String(item.id));
+
+test('search_archive with a source_kind keeps results to that source, the reference base apart', async () => {
+  primeCorpusCachesForTests(fixtures());
+  const out = await ARCHIVE_TOOLS.search_archive({ query: 'tidepools', source_kind: 'podcast', limit: 3 }, CTX);
+  assert.ok(out.results.length >= 1, JSON.stringify(out).slice(0, 400));
+  assert.ok(
+    out.results.every((item) => item.source_kind === 'podcast'),
+    out.results.map((item) => item.id).join(', ')
+  );
+  assert.ok(Array.isArray(out.reference) && out.reference.length >= 1 && out.reference.length <= 3);
+  assert.ok(out.reference.every(isReferenceResult), out.reference.map((item) => item.id).join(', '));
+  const evidence = await ARCHIVE_TOOLS.find_evidence({ claims: ['tidepools'], source_kind: 'blog' }, CTX);
+  const [claim] = evidence.claims || evidence.results || [];
+  assert.ok(
+    claim.evidence.every((item) => item.source_kind === 'blog'),
+    JSON.stringify(claim).slice(0, 400)
+  );
+  assert.ok((claim.reference || []).every(isReferenceResult));
+});
+
+test('search_archive without a source_kind still mixes the reference base into results', async () => {
+  primeCorpusCachesForTests(fixtures());
+  const out = await ARCHIVE_TOOLS.search_archive({ query: 'tidepools', limit: 20 }, CTX);
+  assert.ok(!('reference' in out), 'no separate list');
+  assert.ok(out.results.some(isReferenceResult) && out.results.some((item) => !isReferenceResult(item)));
+});
+
+test('retrieve leaves the reference base out on request, and the default still joins it', async () => {
+  primeCorpusCachesForTests(fixtures());
+  const left = ids(
+    await retrieve('tidepools', 30, { scope: 'all', sourceKinds: ['blog'] }, { referenceBase: 'leave' })
+  );
+  for (const id of REFERENCE_IDS) assert.ok(!left.includes(id), `${id} left out: ${left}`);
+  const joined = ids(await retrieve('tidepools', 30, { scope: 'all', sourceKinds: ['blog'] }));
+  for (const id of REFERENCE_IDS) assert.ok(joined.includes(id), `${id} joins by default`);
+});

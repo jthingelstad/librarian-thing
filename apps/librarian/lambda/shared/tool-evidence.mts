@@ -171,7 +171,11 @@ function structuredSources(record: JsonRecord): { sources: JsonRecord[]; spread:
   const claimEvidence = (Array.isArray(record.results) ? record.results.slice(0, 40) : [])
     .map(objectValue)
     .filter((entry) => typeof entry.claim === 'string' && Array.isArray(entry.evidence))
-    .flatMap((entry) => (entry.evidence as unknown[]).slice(0, 40).filter(looksLikeSource));
+    .flatMap((entry) =>
+      [...(entry.evidence as unknown[]), ...(Array.isArray(entry.reference) ? entry.reference : [])]
+        .slice(0, 40)
+        .filter(looksLikeSource)
+    );
   if (claimEvidence.length) return { sources: claimEvidence, spread: false };
 
   // corpus_stats' canonical samples are beyond the generic harvest depth.

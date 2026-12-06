@@ -693,7 +693,9 @@ await run('search_archive', { query: 'data ownership', limit: 4 }).then((out) =>
   check('KA search_archive passage audio starts at its chapter', badAudio.length === 0, badAudio.join(', '));
 });
 // The reference base (2026-10-23) is searched whatever the source_kind: the
-// Supporting Membership page answers a podcast-only search.
+// Supporting Membership page answers a podcast-only search. Since 2.15.0
+// (review 2026-12-06) it comes back apart, in reference, so the podcast's
+// own passages are never crowded out of results.
 if (corpora.reference?.chunks?.length) {
   const out = await run('search_archive', {
     query: 'Supporting Membership nonprofit',
@@ -701,9 +703,15 @@ if (corpora.reference?.chunks?.length) {
     source_kind: 'podcast'
   });
   const kinds = (out?.results || []).map((group) => group.source_kind);
+  const reference = (out?.reference || []).map((group) => group.source_kind);
   check(
-    'KA search_archive consults the reference base under source_kind podcast',
-    kinds.includes('site_page'),
+    'KA search_archive consults the reference base under source_kind podcast, apart',
+    reference.includes('site_page') && reference.length <= 3,
+    reference.join(', ')
+  );
+  check(
+    'KA search_archive source_kind podcast results hold the podcast alone',
+    kinds.every((kind) => kind === 'podcast'),
     kinds.join(', ')
   );
 }
@@ -724,6 +732,13 @@ if (corpora.link?.chunks?.length) {
   check(
     'KA search_archive source_kind link returns saved links and no dated prose',
     groups.some((group) => group.source_kind === 'link') && dated.length === 0,
+    groups.map((group) => group.id).join(', ')
+  );
+  // Review 2026-12-06: the reference base crowded saved links out; a link
+  // search now leaves it out.
+  check(
+    'KA search_archive source_kind link returns saved links alone',
+    groups.length > 0 && groups.every((group) => group.source_kind === 'link') && !saved?.reference,
     groups.map((group) => group.id).join(', ')
   );
   const first = groups.find((group) => group.source_kind === 'link');
@@ -1206,11 +1221,11 @@ for (const id of ['blog-1075885', 'wt-351', 'wt-182']) {
   } else {
     check(`KA source_neighborhood ${id} has more incoming links than it lists`, id !== 'blog-1075885');
   }
-  const ids = new Set(
-    ['outgoing_links', 'incoming_links', 'cross_source_links'].flatMap((list) =>
-      (rendered[list] || []).map((link) => link.id)
-    )
-  );
+  // Outgoing links are the source's own, so they name it once, in source.
+  const ids = new Set([
+    ...(rendered.outgoing_links?.length ? [rendered.source?.id] : []),
+    ...['incoming_links', 'cross_source_links'].flatMap((list) => (rendered[list] || []).map((link) => link.id))
+  ]);
   const dead = [];
   for (const linkId of ids) {
     const source = await ARCHIVE_TOOLS.get_source({ id: linkId, format: 'outline' }, { scope: 'all' });
@@ -1297,20 +1312,30 @@ await run('media_search', { issue_number: 66, limit: 12 }).then((out) => {
   );
 }
 // QA3 Q13: a photo matches when either copy's description does, and the
-// blog photo, which is canonical, is the result. WT340's copy of
-// 0e514b8635.jpg is "an indoor sports facility", its blog photo "an
-// agility dog competition"; "dog sports facility" found neither copy. And
-// with no year filter no Weekly Thing copy of an indexed blog photo that
-// matched on descriptions alone stays unfolded: those words are its blog
-// photo's too. (A copy found by its issue's own context still stays.)
+// blog photo, which is canonical, is the result. Since 2.15.0 (review
+// 2026-12-06) an authored alt is the photo's text, on the blog photo and
+// its Weekly Thing copies alike: 0e514b8635.jpg is the SPS Ignite mini-golf
+// course (its alt), which the descriptions called "an agility dog
+// competition" and "an indoor sports facility". The alt finds it, as the
+// blog photo, with WT340's copy folded in; the wrong descriptions no
+// longer do. And with no year filter no Weekly Thing copy of an indexed
+// blog photo that matched on descriptions alone stays unfolded: those
+// words are its blog photo's too. (A copy found by its issue's own context
+// still stays.)
 {
   const photo = (out) => (out?.results || []).find((row) => /0e514b8635/.test(String(row.image_url)));
-  for (const query of ['dog sports facility', 'sports facility', 'agility dog']) {
-    const hit = photo(await run('media_search', { query, limit: 40 }));
+  const hit = photo(await run('media_search', { query: 'mini-golf pool noodles', limit: 40 }));
+  check(
+    'KA media_search "mini-golf pool noodles" shows the blog photo of 0e514b8635.jpg',
+    hit?.source_id === 'blog-5747260' && (hit?.also_in_issues || []).includes(340) && !('description' in hit),
+    JSON.stringify(hit?.source_id)
+  );
+  for (const query of ['agility dog', 'sports facility']) {
+    const wrong = photo(await run('media_search', { query, limit: 40 }));
     check(
-      `KA media_search "${query}" shows the blog photo of 0e514b8635.jpg`,
-      hit?.source_id === 'blog-5747260' && (hit?.also_in_issues || []).includes(340),
-      JSON.stringify(hit?.source_id)
+      `KA media_search "${query}" no longer finds 0e514b8635.jpg by a wrong description`,
+      !wrong,
+      JSON.stringify(wrong?.source_id)
     );
   }
   const blogPhotos = new Set((corpora.blog?.media || []).map((item) => `blog-${item.microblog_id}\0${item.url}`));
@@ -1912,20 +1937,44 @@ if (allowNetwork) {
   console.log('fetch_page skipped (EVAL_ALLOW_NETWORK != 1)');
 }
 
-// QA2 F7: corpus_stats oldest/newest domains honour limit (they were held
-// at 6 for every limit from 10 to 40 while limit 9 showed 9).
-for (const limit of [3, 9, 10, 12, 20, 40]) {
+// Review 2026-12-06: corpus_stats oldest and newest are pointers to a
+// source (they carried its every domain, 3,000 characters at limit 3), and
+// archive_lens first_last is the counts and the two ends.
+for (const limit of [3, 20]) {
   const stats = await run('corpus_stats', { source_kind: 'weekly_thing', limit });
-  const omitted = stats?.truncated?.omitted || {};
   for (const at of ['oldest', 'newest']) {
-    const shown = (stats?.sources?.[0]?.[at]?.domains || []).length;
-    const all = shown + (omitted[`sources[].${at}.domains`] || 0);
+    const end = stats?.sources?.[0]?.[at] || {};
     check(
-      `KA corpus_stats limit ${limit} ${at}.domains shows min(limit, all)`,
-      shown === Math.min(limit, all),
-      `${shown} of ${all}`
+      `KA corpus_stats limit ${limit} ${at} is a pointer`,
+      /^wt-\d+$/.test(String(end.id)) && end.url && !('domains' in end) && !('topics' in end),
+      Object.keys(end).join(', ')
     );
   }
+}
+{
+  const lens = await run('archive_lens', { topic: 'ENS', operation: 'first_last' });
+  check(
+    'KA archive_lens first_last is the counts and the two ends',
+    lens?.total_count > 0 &&
+      lens.counts_by_year &&
+      lens.first &&
+      !('timeline' in lens) &&
+      !('reading_path' in lens) &&
+      Object.keys(lens.sources_by_id || {}).length <= 2,
+    Object.keys(lens || {}).join(', ')
+  );
+  const near = await run('source_neighborhood', { id: 'blog-1802746', limit: 5 });
+  const repeated = (near?.outgoing_links || []).filter((link) => 'id' in link || 'subject' in link);
+  check(
+    'KA source_neighborhood outgoing links do not repeat the source',
+    repeated.length === 0,
+    String(repeated.length)
+  );
+  check(
+    'KA source_neighborhood blog-1802746 related is a short list (676 before)',
+    near?.related_count > 0 && near.related_count < 200,
+    String(near?.related_count)
+  );
 }
 
 // server_version presence (belt-and-braces cache signal).

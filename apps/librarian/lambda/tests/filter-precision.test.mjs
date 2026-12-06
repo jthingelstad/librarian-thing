@@ -287,10 +287,11 @@ test('corpus_stats: limit years, one sample a year with its id, three domains', 
   }
   assert.equal(year.top_domains.length, 3);
   assert.equal(out.sources[0].yearly_signals.length, 3, 'every year when there are fewer than limit');
-  // 13 headline domains at limit 12: the one left out is counted.
+  // 13 headline domains at the default limit, 6 (12 before 2.15.0): the
+  // ones left out are counted.
   assert.equal(out.sources[0].domain_count, 13);
-  assert.equal(out.sources[0].top_domains.length, 12);
-  assert.deepEqual(out.truncated.omitted, { 'sources[].top_domains': 1 });
+  assert.equal(out.sources[0].top_domains.length, 6);
+  assert.deepEqual(out.truncated.omitted, { 'sources[].top_domains': 7 });
   const wide = await ARCHIVE_TOOLS.corpus_stats({ source_kind: 'weekly_thing', limit: 40 }, { scope: 'weekly_thing' });
   assert.equal(wide.sources[0].top_domains.length, 13, 'a higher limit never shows fewer');
   assert.equal(wide.truncated?.omitted?.['sources[].top_domains'], undefined);

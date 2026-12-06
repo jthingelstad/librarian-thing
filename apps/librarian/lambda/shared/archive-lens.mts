@@ -687,7 +687,11 @@ export function buildArchiveLens({
   // the least important records first.
   const byId = new Map(matched.map((item) => [lensSourceId(item), item]));
   const kept = new Set<string>(headline.filter((id) => byId.has(id)));
-  for (const id of fill) {
+  // first_last is the two ends and the counts between them (MCP 2.15.0,
+  // the 2026-12-06 review: ENS's first_last ran 18,596 characters of
+  // timeline, years, reading path and 18 records to say two dates).
+  const endsOnly = normalizedOperation === 'first_last';
+  for (const id of endsOnly ? [] : fill) {
     if (kept.size >= maxResults) break;
     if (byId.has(id)) kept.add(id);
   }
@@ -715,14 +719,18 @@ export function buildArchiveLens({
     first: firstId,
     latest: latestId,
     results: resultIds,
-    // With operation timeline, results IS the timeline; sending both read
-    // as two answers.
-    ...(normalizedOperation === 'timeline' ? {} : { timeline: keptOnly(timelineIds) }),
-    latest_sources: keptOnly(latestIds),
-    years: years.map((bucket) => ({ ...bucket, sample_sources: keptOnly(bucket.sample_sources) })),
-    sources: bySource.map((bucket) => ({ ...bucket, sample_sources: keptOnly(bucket.sample_sources) })),
-    reading_path: path.filter((entry) => kept.has(entry.id)),
-    ...(domainsOmitted ? { truncated: { omitted: { 'years[].top_domains': domainsOmitted } } } : {})
+    ...(endsOnly
+      ? {}
+      : {
+          // With operation timeline, results IS the timeline; sending both
+          // read as two answers.
+          ...(normalizedOperation === 'timeline' ? {} : { timeline: keptOnly(timelineIds) }),
+          latest_sources: keptOnly(latestIds),
+          years: years.map((bucket) => ({ ...bucket, sample_sources: keptOnly(bucket.sample_sources) })),
+          sources: bySource.map((bucket) => ({ ...bucket, sample_sources: keptOnly(bucket.sample_sources) })),
+          reading_path: path.filter((entry) => kept.has(entry.id)),
+          ...(domainsOmitted ? { truncated: { omitted: { 'years[].top_domains': domainsOmitted } } } : {})
+        })
   };
   return settleLensTruncation(payload, { offset: requestedOffset, limit: maxResults });
 }
