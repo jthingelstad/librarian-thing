@@ -52,15 +52,13 @@ copy of the archive), the corpus builds, and the API that serves them.
 - The Lambda redeploys when its code changes or any corpus rebuilds (it
   caches each corpus for a container's life). The `/retrieve` endpoint is a
   versioned contract; Thingy is a live client across a repo boundary.
-- The same tool registry that answers Thingy's chat is published as an
-  **MCP server**, the thingelstad.com MCP (`librarian.thingelstad.com/mcp`,
-  OAuth 2.1 sign-in; the Librarian is the system behind it), so
-  Claude, ChatGPT, and other MCP clients query the archive with identical
-  tools, plus resources and prompts. It is for Jamie and for readers:
-  Weekly Thing subscribers connect with the steps on
-  [thingy.thingelstad.com/connect/](https://thingy.thingelstad.com/connect/),
-  at 500 tool calls a day (1,000 for Supporting Members) and 300 an hour.
-  The contract is MCP 2.0.0 (`reference/librarian.md`). Matching semantics
+- The same tool registry that answers Thingy's chat is published as the
+  **thingelstad.com MCP** at [mcp.thingelstad.com](https://mcp.thingelstad.com/)
+  (its own repo, sign-in and accounts since 2026-12-06), which calls the
+  Librarian's tools over the IAM-signed `/tools/v1` contract, so Claude,
+  ChatGPT, and other MCP clients query the archive with identical tools.
+  The Librarian's own MCP at `librarian.thingelstad.com/mcp` retired the
+  same day. Matching semantics
   live in one canonical component
   (`apps/librarian/MATCHER.md`), enforced by an eval suite that runs on
   every deploy and blocks it on failure.

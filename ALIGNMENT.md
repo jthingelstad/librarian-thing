@@ -50,7 +50,10 @@ is the archive, the corpus, or the retrieval path, it lives here.
 4. Thingy chat answers from the deployed corpus through the Librarian's
    agent loop; WT Builder retrieves through the versioned `/retrieve`
    contract; MCP clients (Claude, ChatGPT, Codex) use the same tool
-   registry via `librarian.thingelstad.com/mcp`.
+   registry through the thingelstad.com MCP (mcp.thingelstad.com, its own
+   repo), which calls the Librarian over the IAM-signed `/tools/v1`. The
+   Librarian's own MCP at `librarian.thingelstad.com/mcp` retired on
+   2026-12-06; that address now answers 410 with the new one.
 
 ## What was retired
 

@@ -32,12 +32,12 @@ alarm and incident follow-ups are explicit starts.
    `WeeklyThingLibrarian` failure metrics, and the digest Lambda's errors.
    When the sign-in alarm fires, read web-auth's log for
    `buttondown_lookup_failed`, `auth_magic_link_buttondown_lookup_failed`,
-   `oauth_authorize_buttondown_lookup_failed` (the MCP connector's sign-in),
    `auth_magic_link_send_failed`, `runtime_secrets_*` and `request_failed`;
    never sign in as a member to test it.
 3. Review structured `logEvent` JSON in the Lambda log groups. Retention is 30
-   days, so evidence expires — group warning/error signatures each run,
-   including the `oauth_*` warning family.
+   days, so evidence expires — group warning/error signatures each run.
+   (The `oauth_*` family went with the Librarian's own MCP on 2026-12-06;
+   the thingelstad.com MCP's sign-in logs in its own repo's functions.)
    Native logs live in `/aws/lambda/weekly-thing-librarian-web-auth` and
    `/aws/lambda/weekly-thing-librarian-web-archive`; the application record is
    nested under `message`. Include native HTTP 5xx, capacity/rate throttles and

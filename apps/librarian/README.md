@@ -82,31 +82,15 @@ never pass through git: Jamie places them in the library's
 | GET | `/health` | none | Health check (returns model versions) |
 | POST | `/chat` | session token (bearer or `__Host-thingy_session` cookie) | SSE-streamed agent answer with tool use and server-side history |
 | POST | `/welcome` | session token (bearer or cookie) | Agentic contextual welcome for authenticated users |
-| POST | `/mcp` | OAuth bearer token (`archive:read`) | MCP streamable HTTP endpoint binding the archive tool registry |
 | POST | `/tools` | session token (bearer or cookie) | WebMCP page-tool door: `list`/`call` over the archive-read tools (no fetch_page), own `web_tools` quota; reached by the Thingy web app same-origin as `/api/tools` |
 | POST | `/retrieve` | retrieval secret (body) | JSON hybrid retrieval — top-K archive passages, used by `wt-builder` |
 | POST | `/feedback` | session token (bearer or cookie) | Per-answer reactions plus optional comments |
 | POST | `/auth` | none / session token | Sign-in codes, subscriber checks/subscribe, session refresh, profile updates |
 | POST | `/conversations` | session token (bearer or cookie) | Conversation list/get/create/list/get/create/rename/share/unshare/delete (plus the public `GET /share/{token}` snapshot) |
 | POST | `/memory` | session token (bearer or cookie) | Thingy profile fetch and profile deletion (`get`, `delete_profile`; `refresh_profile` is a legacy no-op) |
-| GET | `/.well-known/oauth-authorization-server` | none | OAuth 2.1 authorization-server metadata (RFC 8414) |
-| GET | `/.well-known/oauth-protected-resource` | none | OAuth protected-resource metadata (RFC 9728) |
-| POST | `/register` | none (rate limited) | OAuth dynamic client registration (RFC 7591 subset, public clients only) |
-| GET/POST | `/authorize` | emailed sign-in code | OAuth authorization pages: email, code, consent, then redirect with an auth code |
-| POST | `/token` | PKCE (public client) | OAuth token endpoint: `authorization_code` + PKCE and rotating `refresh_token` grants |
-| GET | `/`, `/favicon.ico` | none | thingelstad.com MCP identity page and Thingy favicon (MCP clients fetch these for the connector icon) |
-
-## OAuth authorization server (MCP surface)
-
-The auth Lambda doubles as an OAuth 2.1 authorization server for the live MCP
-server on the stream Lambda (`/mcp`, streamable HTTP, stateless).
-Public clients register dynamically, authorize with PKCE (`S256` only), and
-readers verify with the same emailed six-digit Thingy sign-in code before a
-consent screen issues the code. Access tokens last an hour; refresh tokens
-rotate with family-wide revocation on reuse. All records live in the shared
-DynamoDB table with secrets stored as SHA-256 hashes; the supported scope is
-`archive:read`. The issuer defaults to `https://librarian.thingelstad.com`
-(override with `LIBRARIAN_OAUTH_ISSUER`).
+| GET | `/`, `/favicon.ico` | none | A pointer page (the archive API behind Thingy; the MCP is at mcp.thingelstad.com) and Thingy's favicon |
+| any | `/mcp`, `/authorize`, `/register`, `/token` | none | Retired with the Librarian's own MCP (2026-12-06): 410 naming https://mcp.thingelstad.com/mcp (a JSON-RPC error for MCP clients, a short page for browsers), `/token` 400 `invalid_grant`; never a redirect |
+| POST | `/tools/v1` | IAM (SigV4 to the archive live endpoint; never through CloudFront) | The thingelstad.com MCP's door to the tools (`apps/librarian/AGENTS.md`, "tools/v1") |
 
 ## Versioned client contract
 
@@ -124,32 +108,17 @@ npm --prefix apps/librarian/lambda run contract:generate
 npm --prefix web run contract:sync
 ```
 
-The current contract is `4.8.0`; the server still answers majors `2`, `3`, and `4`
+The current contract is `4.20.0`; the server still answers majors `2`, `3`, and `4`
 during client transitions. Contract changes are additive within a major; a
 breaking endpoint or SSE event change must introduce a new major artifact
 rather than weakening the existing schema.
 
-## Published MCP surface
+## The retired MCP surface
 
-`contracts/mcp-surface.json` (plus a SHA-256 sidecar) is the MCP server, publicly the
-thingelstad.com MCP (serverInfo.title; the machine name `librarian` stays), as a client
-sees it: the tools exactly as `tools/list` declares them, which doors offer each,
-retired tools, resources and templates, prompts with their rendered call sequence,
-error codes with next steps, the result cap, budgets, OAuth facts, and the server
-instructions. `lambda/scripts/export-mcp-surface.mjs` builds it from the compiled
-modules, and it carries the semver server version only (no `+tools.<fingerprint>`),
-so it changes only when the surface does. Thingy vendors it and renders
-`/connect/reference/` from it.
-
-```bash
-npm --prefix apps/librarian/lambda run mcp-surface:export
-npm --prefix apps/librarian/lambda run mcp-surface:check   # part of verify
-# In the Thingy checkout:
-npm --prefix web run mcp-surface:sync
-```
-
-Re-export after any change to a tool spec, prompt, resource, error code, limit,
-budget, or OAuth lifetime; `verify` fails while the artifact is stale.
+Until 2026-12-06 `contracts/mcp-surface.json` published the Librarian's own MCP
+server as a client saw it, and Thingy vendored it for `/connect/reference/`.
+Both went with that server; the thingelstad.com MCP documents itself at
+mcp.thingelstad.com. The tool declarations it serves come from `/tools/v1`.
 
 ## Tech stack
 

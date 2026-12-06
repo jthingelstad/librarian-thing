@@ -26,8 +26,8 @@ Both have the fixed Web Function memory allocation; their timeouts are 35s and
 
 HTTP servers and evaluator in `infra/cloudformation.yaml`:
 
-- **`NativeAuthFunction`** (`lambda/web/auth.mts` → `lambda/auth/handler.mts`) — private native HTTP server. Handles Buttondown subscriber lookup, Fastmail/JMAP magic-link login, HMAC session mint/redeem, user conversation list/get/create/rename/share/unshare/delete, the public GET /share/{token} snapshot, and profile updates. Eight requests per environment, two environments, timeout 35s.
-- **`NativeArchiveFunction`** (`lambda/web/archive.mts` → `lambda/chat/runtime.mts`) — private native HTTP server with SSE streaming. Handles `/chat` (SSE-streamed agent loop with server-side history; without a valid session it falls through to the guest lane - `handleGuestChat`: no persistence/memory/profile, client-supplied sanitized history, WEB_TOOLS only, IP-keyed rate limit + strict per-visitor and global daily quotas), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON-only retrieval for wt-builder), `/mcp` (MCP streamable HTTP in stateless mode: OAuth bearer auth via validateAccessToken, the ARCHIVE_TOOLS registry as MCP tools plus `view_photo` — an MCP-only tool outside the registry (`shared/photo-view.mts`) that returns archive photos as image content blocks so MCP clients render them inline and get vision over them; allowlisted archive hosts only, max 3 per call, base64 never enters audit rows or the chat loop's evidence — per-user daily mcp quota pool), `/tools/v1` (the thingelstad.com MCP's IAM-signed tool contract; see "tools/v1" below), and `/tools` (the WebMCP page-tool door: house-style list/call actions over WEB_TOOLS - the MCP set minus fetch_page/web_search - session-authenticated via resolveSessionToken, per-user daily web_tools quota, reached by the web app same-origin as /api/tools; deliberately not routed on librarian.thingelstad.com). One request per environment, five environments, timeout 300s.
+- **`NativeAuthFunction`** (`lambda/web/auth.mts` → `lambda/auth/handler.mts`) — private native HTTP server. Handles Buttondown subscriber lookup, Fastmail/JMAP magic-link login, HMAC session mint/redeem, user conversation list/get/create/rename/share/unshare/delete, the public GET /share/{token} snapshot, profile updates, the pointer page at `/`, and the "moved" answers at the retired MCP's addresses (`auth/mcp-moved.mts`). Eight requests per environment, two environments, timeout 35s.
+- **`NativeArchiveFunction`** (`lambda/web/archive.mts` → `lambda/chat/runtime.mts`) — private native HTTP server with SSE streaming. Handles `/chat` (SSE-streamed agent loop with server-side history; without a valid session it falls through to the guest lane - `handleGuestChat`: no persistence/memory/profile, client-supplied sanitized history, WEB_TOOLS only, IP-keyed rate limit + strict per-visitor and global daily quotas), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON-only retrieval for wt-builder), `/tools/v1` (the thingelstad.com MCP's IAM-signed tool contract; see "tools/v1" below), and `/tools` (the WebMCP page-tool door: house-style list/call actions over WEB_TOOLS - the launch set minus fetch_page - session-authenticated via resolveSessionToken, per-user daily web_tools quota, reached by the web app same-origin as /api/tools; deliberately not routed on librarian.thingelstad.com). The Librarian's own `/mcp` retired on 2026-12-06 (see "The retired MCP" below). One request per environment, five environments, timeout 300s.
 - **`LibrarianEvalFunction`** (`lambda/eval/handler.mts`) — DynamoDB Stream consumer. Reviews server-side conversations out of band and writes summary/quality/flags back to canonical conversation rows. Memory 1024 MB, timeout 180s, ReservedConcurrentExecutions = 1.
 
 All functions share the same IAM role (`LibrarianFunctionRole`) and `shared/`
@@ -43,7 +43,7 @@ helpers. Both Event and native packages include the `prompts/` directory.
 4. Load the relevant server-side conversation turns and the basic user profile (preferred name, turn count).
 5. Load scoped corpus artifacts from S3 (cached on warm starts).
 6. Run prompt preflight for privacy/scope handling.
-7. Run the Claude agent loop (Anthropic Messages API, streamed) with tool use against the 25-tool `ARCHIVE_TOOLS` registry (`shared/archive-tools.mts`); 21 tools carry published specs (`prompts/tool-specs.json`) and display titles (`prompts/tool-titles.json`), and the same set is exposed over MCP and - minus the outbound-network `fetch_page` - over `/tools` for the WebMCP page module; both external doors share one audited invoker (`archiveToolInvoker`), argument validation before quota (`validateToolArguments`) and result renderer (`renderToolCallResult`: `isError` + `code` on errors, compact JSON cut structurally to `MCP_RESULT_MAX_CHARS` = 48,000; limits live in `TOOL_LIMITS`, which `tests/mcp-conventions.test.mjs` holds to the specs), `/mcp` under a 300/hr rate limit, with audit rows stamped `surface: 'mcp' | 'web'` and `server_version`; `/mcp` rows also carry the OAuth `client_id` and its registered `client_name` (read once per client per warm container), and `/tools` rows carry no client. The chat loop holds its own calls to the same door rules: `validateToolArguments` refuses an undeclared or out-of-schema argument as a `bad_request` naming `accepted_arguments`, and every `{error}` result reaches the model through `toolErrorRecord` with a `code` and one `next` step (results stay uncapped there; model context is cheap). Four tools are registry-internal with no published spec: `get_issue`, `get_section`, `domain_history`, `list_issues`. All lexical filtering goes through the canonical matcher (`shared/matcher.mts`, spec in [`MATCHER.md`](MATCHER.md)).
+7. Run the Claude agent loop (Anthropic Messages API, streamed) with tool use against the 25-tool `ARCHIVE_TOOLS` registry (`shared/archive-tools.mts`); 21 tools carry published specs (`prompts/tool-specs.json`) and display titles (`prompts/tool-titles.json`); the launch set is served over `tools/v1` to the thingelstad.com MCP and - minus the outbound-network `fetch_page` - over `/tools` for the WebMCP page module. The tool door (`shared/tool-door.mts`) holds what both share: argument validation before quota (`validateToolArguments`) and the result renderer (`renderToolCallResult`: `isError` + `code` on errors, compact JSON cut structurally to `MCP_RESULT_MAX_CHARS` = 48,000; limits live in `TOOL_LIMITS`, which `tests/mcp-conventions.test.mjs` holds to the specs). `/tools` calls go through one audited invoker (`archiveToolInvoker`), with audit rows stamped `surface: 'web'` and `server_version` and no client; tools/v1 writes no audit rows (the MCP keeps its own). Until 2026-12-06 the Librarian's own `/mcp` used the same invoker, with `surface: 'mcp'` rows carrying the OAuth client. The chat loop holds its own calls to the same door rules: `validateToolArguments` refuses an undeclared or out-of-schema argument as a `bad_request` naming `accepted_arguments`, and every `{error}` result reaches the model through `toolErrorRecord` with a `code` and one `next` step (results stay uncapped there; model context is cheap). Four tools are registry-internal with no published spec: `get_issue`, `get_section`, `domain_history`, `list_issues`. All lexical filtering goes through the canonical matcher (`shared/matcher.mts`, spec in [`MATCHER.md`](MATCHER.md)).
 8. Stream answer deltas, archive-work status, final citations, and the done event's receipt ({duration_ms, total_tokens, tool_steps}, contract 4.8) via SSE; record the turn to DynamoDB; bump the per-user profile counters. A `share_token` in the body (contract 4.7) seeds the context with a shared conversation's active chain - the guest lane and a signed-in first turn both use it, and the reader context marks the seeded turns as another reader's.
 
 The retrieval pipeline lives in `lambda/shared/retrieval.mts`:
@@ -93,9 +93,8 @@ The site's form calls this before anything reaches Buttondown. Since
   `weekly-thing-librarian-sign-in-failures`, watches web-auth's live 5xx
   count (`AWS/Lambda/Web` `HTTPResponseStatusClass5XX`): two five-minute
   windows with a 5xx inside an hour. Members sign in to Thingy and Release
-  Notes through `/auth` and to the MCP connector through `/authorize`, and
-  each our-side failure in either answers 5xx (the `/authorize` pages answer
-  a failed Buttondown lookup with a 502 page since 2026-11-03);
+  Notes through `/auth`, and each our-side failure there answers 5xx (the
+  MCP connector's `/authorize` pages signed in here too until 2026-12-06);
   a Buttondown lookup failure on the redeem step and a failed sign-in email
   are in no metric filter, which is why it is the 5xx count and not
   `LibrarianButtondownFailures`.
@@ -158,20 +157,24 @@ Subscription bombing: bots type victims' real addresses into the form so
 our confirmation mail lands in their inboxes. Every public action that
 mails a typed address checks a Cloudflare Turnstile token first
 (`shared/turnstile.mts`): `/auth` `subscribe`, `resend_confirmation` and
-`check`, and the MCP `/authorize` email step. The token arrives as
+`check` (and the MCP `/authorize` email step until the Librarian's own MCP
+retired on 2026-12-06). The token arrives as
 `turnstile_token` (JSON) or `cf-turnstile-response` (the widget's form
 field); the widget `thingelstad.com sign-in and subscribe` (site key
 `0x4AAAAAAFWqGqZVkNAWfIQn`, public, managed mode) lists weekly, thingy,
 librarian and www .thingelstad.com (www added 2026-10-21 for the blog's
-form: a page on an unlisted host gets no token). Its secret is `TURNSTILE_SECRET_KEY` in the
+form: a page on an unlisted host gets no token; librarian drew the MCP
+email step and draws nothing since 2026-12-06, and a pass from it is now a
+`hostname-mismatch`). Its secret is `TURNSTILE_SECRET_KEY` in the
 runtime secret; it was made with the `cf` CLI on Otto.
 
-- **Mode is per site (2026-10-20).** A check belongs to one of three
+- **Mode is per site (2026-10-20).** A check belongs to one of two
   sites: `weekly` (the Weekly Thing website's forms: every `/auth` source
-  but `thingy` and `release-notes`), `thingy` (the sign-in page,
-  `source: thingy`) and `mcp` (the connector's email step). Release Notes'
-  server, `source: release-notes`, is a fourth, exempt site that always
-  observes (2026-11-28). `turnstileMode(site)` reads
+  but `thingy` and `release-notes`) and `thingy` (the sign-in page,
+  `source: thingy`); a third, `mcp` (the connector's email step), went with
+  the Librarian's own MCP on 2026-12-06. Release Notes' server,
+  `source: release-notes`, is an exempt site that always observes
+  (2026-11-28). `turnstileMode(site)` reads
   `TURNSTILE_MODE_<SITE>`, then `TURNSTILE_MODE`, then the site's default:
   `enforce` for `weekly` (Jamie, 2026-10-20: "On Weekly Thing website I
   think we should start enforcing turnstile"), `DEFAULT_TURNSTILE_MODE`
@@ -185,8 +188,9 @@ runtime secret; it was made with the `cf` CLI on Otto.
   wait longer and retry once when refused.
 - **Hostname and action (2026-11-28).** A pass counts only for a hostname
   and action in `EXPECTED_WIDGETS` (weekly `subscribe` and `members`, www
-  `subscribe`, thingy `thingy-signin`, librarian `mcp-signin`: every page
-  that draws the widget, and every pair seen passing in 30 days of logs);
+  `subscribe`, thingy `thingy-signin`: every page that draws the widget, and
+  every pair seen passing in 30 days of logs but librarian `mcp-signin`,
+  which retired with the MCP's email step on 2026-12-06);
   anything else is `fail` with `hostname-mismatch` or `action-mismatch`. A
   page that adds a widget or renames its action goes in that table first,
   or the weekly site refuses its readers.
@@ -205,40 +209,17 @@ runtime secret; it was made with the `cf` CLI on Otto.
   user agent.
 - **Limits beside it.** Subscribe and resend are capped per address
   (`SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX`, 5/hour) on top of the per-IP `/auth`
-  cap; the MCP email step is capped per IP (20/hour) on top of the
-  per-address code cap.
+  cap.
 - The pages load Cloudflare's script only when someone starts typing an
-  email (weekly forms, Thingy sign-in); the MCP email-step page loads it
-  with the page and is the only OAuth page whose CSP allows
-  `challenges.cloudflare.com` (and its own inline script, by its sha256
-  hash, nothing else). Tests: `lambda/tests/turnstile.test.mjs`.
-- **The MCP email step follows Cloudflare's guide for a sign-in form
-  (2026-12-02)**, as Road Sign Math's form does (the owner: "I would like to
-  update all the other Turnstile enabled login pages to follow these same
-  best practices"). `auth/authorize-turnstile.mts` holds the design and the
-  page's script. Before it the widget was hidden (`interaction-only`) and the
-  button always posted, token or not. Now the widget is always shown
-  (`appearance: 'always'`, `size: 'flexible'`, managed, action `mcp-signin`),
-  and the script holds the button ("Checking your browser…", or "Check the
-  box above to continue." while a checkbox shows) until the widget gives a
-  token; a press then posts at once, once. A check that can't run is said
-  before any press (`BLOCKED`, `UNSUPPORTED`, `STUCK`, after 15 seconds with
-  no token and no checkbox): the words are the owner's, so change them only
-  with the owner's go. The server draws the mode on the slot: in `enforce`
-  (`data-hold`) the button stays held, the sentence drawn as an error; in
-  `observe` it comes free, the sentence ends "You can still sign in." and the
-  post carries its reason; in `off` no widget and no script are drawn. A
-  token that comes later frees it either way; one that expires holds it
-  again. Without scripts the form posts as drawn, saying `no-script`. The
-  post's `turnstile_reason`, `turnstile_wait_ms` (since 2026-12-02: how long
-  the widget held the button from the page being drawn) and
-  `turnstile_page_ms` reach only the `turnstile_checked` line, as
-  `client_reason`, `client_wait_ms` and `client_page_ms`
-  (`turnstileClientReport`), never a verdict. Tests:
-  `lambda/tests/authorize-turnstile.test.mjs` (the script on a made-up page)
-  and `lambda/tests/oauth-authorize-lookup.test.mjs` (the page per mode).
+  email (weekly forms, Thingy sign-in). Tests:
+  `lambda/tests/turnstile.test.mjs`.
+- **The MCP email step (2026-12-02 to 2026-12-06)** followed Cloudflare's
+  guide for a sign-in form, as Road Sign Math's form does, with the owner's
+  words for a check that can't run. It retired with the Librarian's own MCP;
+  mcp.thingelstad.com draws its own sign-in. The design is in git history
+  (`auth/authorize-turnstile.mts`).
 - **Each site's mode is public on the auth door's `/health`** (2026-12-02):
-  `turnstile_modes: {weekly, thingy, mcp}`, each `off`, `observe` or
+  `turnstile_modes: {weekly, thingy}` (`mcp` too until 2026-12-06), each `off`, `observe` or
   `enforce`, so a page drawn elsewhere (Thingy's sign-in, through its
   `/api/health`) can hold its button in enforce and free it in observe. The
   mode is not a secret (a post learns it); nothing else rides along. It is
@@ -349,7 +330,7 @@ resolved into plaintext configuration. A new credential goes into the secret (by
 | `AUTH_RATE_LIMIT_MAX` | auth | Hourly cap per IP |
 | `SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX` | auth | Optional; hourly subscribe + resend cap per address, default 5 |
 | `TURNSTILE_MODE` | auth, digest | Optional; `off` / `observe` / `enforce` for every site without its own setting, default `DEFAULT_TURNSTILE_MODE` in `shared/turnstile.mts` (`observe`) |
-| `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY`, `TURNSTILE_MODE_MCP` | auth, digest | Optional per-site overrides; the stack sets `TURNSTILE_MODE_WEEKLY` from `TurnstileModeWeekly` (`enforce` since 2026-10-20) |
+| `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY` | auth, digest | Optional per-site overrides; the stack sets `TURNSTILE_MODE_WEEKLY` from `TurnstileModeWeekly` (`enforce` since 2026-10-20). `TURNSTILE_MODE_MCP` went with the MCP's email step on 2026-12-06 |
 | `TURNSTILE_SECRET_KEY` | auth | From the runtime secret; without it every check records `unconfigured` and goes ahead |
 | `THINGY_DEFAULT_MODEL` | all | `claude-sonnet-5-5` (Anthropic API id); main chat/default persona work |
 | `THINGY_FAST_MODEL` | all | `claude-haiku-5-5` (2026-10-08, was `claude-haiku-4-5`); small structured/background work (preflight, welcome, thank-you, the eval reviewer) |
@@ -361,9 +342,8 @@ resolved into plaintext configuration. A new credential goes into the secret (by
 | `BEDROCK_RERANK_REGION` | stream | `us-west-2` (only region with the rerank model) |
 | `LIBRARIAN_SOURCE_REVISION` | both | Set by CFN to `NativeBuildId` (a digest of the two native bundles and the corpus object versions: the six corpora and, once uploaded, the keyword index); stamped onto tool traces and reported by `/health` as `source_revision` |
 | `LIBRARIAN_CORPUS_VERSIONS` | both | Set by CFN to `NativeCorpusVersions`, the corpus object versions `NativeBuildId` was computed from (`{"artifacts/<name>": "<VersionId>"}`); `/health` reports it as `corpus_versions` (`shared/build-info.mts`), and a reader compares it with the objects' current versions to say whether Thingy serves the newest corpus. Null when unset |
-| `CHAT_DAILY_QUOTA`, `MCP_DAILY_QUOTA`, `WEB_TOOLS_DAILY_QUOTA` | both | Optional overrides; defaults 50 / 500 / 200 per reader per day (doubled for supporting members, owner exempt) |
+| `CHAT_DAILY_QUOTA`, `WEB_TOOLS_DAILY_QUOTA` | both | Optional overrides; defaults 50 / 200 per reader per day (doubled for supporting members, owner exempt). `MCP_DAILY_QUOTA` went with the Librarian's own MCP on 2026-12-06 |
 | `THINGY_GUEST_CHAT`, `GUEST_DAILY_QUOTA`, `GUEST_GLOBAL_DAILY_QUOTA` | stream | Guest chat lane (2026-09): `off` is the kill switch; per-visitor (3) and global (25, lowered from 100 after the 2026-09-02 scraper fleet) daily caps, both FAIL-CLOSED (`consumeDailyQuotaStrict`) - the global cap is the dollar circuit breaker (it counts `LibrarianGuestBreakerTrips`; its alarm was retired 2026-11-03). Guest `/chat` additionally requires the `X-Thingy-Origin` marker when `THINGY_WEB_ORIGIN_TOKEN` is configured (`guestOriginOk`) - direct-to-Lambda guest traffic is rejected `guest_origin_required` before any quota spend |
-| `LIBRARIAN_OAUTH_ISSUER` | auth | Optional; OAuth issuer, default `https://librarian.thingelstad.com` |
 
 ## Model gotchas
 
@@ -390,7 +370,7 @@ The code is `lambda/shared/tools-v1.mts`, the route glue is in
   the path, and the route refuses any request carrying `X-Amz-Cf-Id` (403), so
   it is never reachable through CloudFront whatever a behavior says.
 - **`{action: 'list'}`** returns `contract`, the declarations of the MCP launch
-  tools (as `/mcp` declares them; not `view_photo`, which is the MCP's own),
+  tools (not `view_photo`, which is the MCP's own),
   `retired_tools`, a 16-hex `fingerprint` of the declarations and
   `librarian_version`.
 - **`{action: 'call', name, arguments, caller, render}`**: `caller.account` is
@@ -408,108 +388,40 @@ The code is `lambda/shared/tools-v1.mts`, the route glue is in
 - Versioning follows `/retrieve`: additions are minor, a breaking change is a
   new path (`/tools/v2`) with both served until the MCP moves.
 
-## OAuth authorization server (for the live MCP surface)
+## The retired MCP (2026-12-06)
 
-`lambda/auth/oauth-routes.mts` + `lambda/shared/oauth-store.mts` implement an
-OAuth 2.1 authorization server on the auth Lambda for the MCP server at
-`/mcp` on the stream Lambda. Public clients only: dynamic registration (`/register`), PKCE S256
-enforced, no client secrets. The `/authorize` flow reuses the magic-code login
-machinery (extracted to `lambda/shared/magic-login.mts` so the handler and
-oauth-routes share it without an import cycle) and renders small inline HTML
-pages. All OAuth rows live in the shared table (`oauthclient#`, `oauthpending#`,
-`oauthcode#`, `oauthaccess#`, `oauthrefresh#`, `oauthfamily#` pk prefixes) with
-secrets stored as sha256 hex and ttl set; refresh tokens rotate and reuse
-revokes the whole family via the family row (no GSI). Token/authorize responses
-deliberately skip CORS and the contract header; metadata endpoints are cached
-five minutes. Protected-resource metadata answers at the bare well-known URL,
-at `/mcp/.well-known/oauth-protected-resource`, and at RFC 9728's
-path-suffixed `/.well-known/oauth-protected-resource/mcp`, whose `resource` is
-`<issuer>/mcp` (`protectedResourceFor`). Issuer comes from `LIBRARIAN_OAUTH_ISSUER` (default
-`https://librarian.thingelstad.com`). The authorization response carries the
-RFC 9207 `iss` parameter; the consent redirect is a 303; the sign-in pages use
-Thingy's design tokens, prefill the verified email from a first-party
-`thingy_email` cookie (CloudFront forwards only that cookie), and the pages'
-CSP `form-action` must keep `https:` - `'self'` alone silently blocks the
-consent redirect in Chromium.
+Until 2026-12-06 the Librarian ran its own MCP server at
+librarian.thingelstad.com/mcp, with an OAuth 2.1 authorization server on the
+auth door (`/authorize`, `/token`, `/register`, the `.well-known` metadata),
+reader connections and hand-set-up apps as `/memory` actions (contract 4.13
+to 4.15), MCP resources and prompts, a per-reader `mcp` quota pool and a
+Turnstile site of its own. The thingelstad.com MCP at mcp.thingelstad.com
+replaced it (plan: `docs/PLAN-2026-12-06-mcp-thingelstad-com.md`, phase 4):
+it has its own sign-in, accounts, quotas and audit, and calls the tools over
+tools/v1. The code is in git history before the retirement commit.
 
-**Connections (contract 4.13.0, 2026-10-01).** A reader's "MCP connection" is
-one refresh family. Every code exchange and refresh upserts a
-`user#<hash>` / `mcpconn#<family id>` row (`shared/mcp-connections.mts`:
-client id and registered name, connected/last authorized; ttl and
-`expires_at` slide with the family's), and each audited `/mcp` call stamps `connection_id` on its
-audit row and bumps the row's `last_used_at`/`call_count`. Access tokens carry
-their `family_id`, and `validateAccessToken` refuses one whose family row is
-gone - so disconnecting (`revokeRefreshFamily`) cuts the client off at once,
-not when its access token expires. Tokens minted before 4.13.0 have no
-`family_id` and expire within the hour; grants from then show up as
-connections at their next refresh. The reader-facing doors are `/memory`
-actions on the auth Lambda, always scoped to the caller's own partition:
-`mcp_connections` (live families only), `mcp_disconnect` (`connection_id`;
-404 if not theirs or gone), and `mcp_log` (their own `mcp#` audit rows inside
-the retention window, newest first, filter by `connection_id` or `surface`,
-opaque base64url `next_cursor` that must decode to an `mcp#` sort key).
-`delete_profile` revokes every connection before deleting the profile. Thingy
-renders these in Profile > MCP connections and its request log.
+What is left answers the old addresses honestly and never redirects (a
+redirect would carry an old bearer token or OAuth request to a server the
+client never registered with). `auth/mcp-moved.mts` holds it and
+`tests/mcp-moved.test.mjs` pins it:
 
-**Sliding connections (contract 4.14.0, 2026-10-01).** A family has no absolute
-cap any more. It lives while it is refreshed within `OAUTH_FAMILY_IDLE_SECONDS`
-(= the 30-day refresh-token TTL); every refresh slides the family row's ttl and
-the connection row's `expires_at`. The 90-day cap (audit A4) existed so a lapsed
-reader's grant would decay. Its replacement is the web session's re-check:
-- **Membership re-check.** The verified email travels pending → auth code (five
-  minutes) → the family row, next to `entitlements_verified_at`. When that is
-  older than `MEMBERSHIP_RECHECK_SECONDS` (`ENTITLEMENT_VERIFICATION_SECONDS`,
-  nine days), `redeemRefreshToken` calls the route's `checkConnectionMembership`.
-  `active` or `premium` re-derives the entitlements and restarts the clock;
-  anything else revokes the family, and the client gets `invalid_grant` and must
-  re-authorize. A Buttondown error keeps the entitlements and asks again on the
-  next refresh. The owner (`isOwnerSubscriberHash`) is never sent to Buttondown.
-- **Where the email lives.** Only on the family row, never on token rows and
-  never in logs (hashes only). It goes when the family row goes: disconnect,
-  reuse, lapse, idle ttl, and `delete_profile`. The family row also carries
-  `subscriber_hash`, so profile deletion's `SubscriberHashIndex` sweep finds it
-  even without a connection row.
-- **Member list.** `member_hashes` keeps only the newest
-  `OAUTH_FAMILY_MEMBERS_KEPT` (16). Rotation is serial, so the live token is
-  always kept, and a dropped rotated token still trips reuse detection through
-  its own `rotated_to`. Untrimmed, an hourly refresher would grow the row
-  toward the 400KB item limit.
-- **Refusals.** A refresh is refused when its family row is gone or past its
-  ttl. The family write is conditional, so a refresh racing a disconnect cannot
-  bring the row back.
-- **Legacy families.** A family minted before this change has no email, so it
-  keeps `LEGACY_FAMILY_MAX_SECONDS` (90 days from consent). The reader's next
-  sign-in makes a family that slides.
-- **AWS DevOps Agent 3LO.** `/token` also takes `client_id` as HTTP Basic with
-  an empty secret (`tokenRequestClientId`; a non-empty secret, or a Basic id
-  that disagrees with the body, is a 401 `invalid_client`). The
-  `offline_access` scope that DevOps Agent always sends is accepted and dropped
-  (`normalizeScope`). DevOps Agent does no dynamic registration; the reader
-  sets it up by hand in Thingy (below).
+- `/mcp`: 410. A browser gets a short page pointing at
+  https://mcp.thingelstad.com/; an MCP client (a POST, or a GET for the event
+  stream) gets a JSON-RPC error, code -32000, whose message and
+  `data.moved_to` name https://mcp.thingelstad.com/mcp. No `WWW-Authenticate`,
+  so no client starts a sign-in here.
+- `/authorize` and `/register`: 410, the same page for a browser, else
+  `{error: 'gone'}`.
+- `/token`: 400 `invalid_grant` (RFC 6749 section 5.2), so a client refreshing
+  an old connection learns the grant is over and stops.
+- The OAuth and MCP discovery documents under `/.well-known`: 404.
+- `/`: a pointer page, the archive API behind Thingy, and where the MCP is.
 
-**Apps set up by hand (contract 4.15.0, 2026-10-01).** Some clients ask for a
-client ID instead of registering themselves (AWS DevOps Agent's 3LO form shows
-a callback URL and asks for client ID, secret, authorization and exchange
-URLs, scope, PKCE). Profile > MCP connections in Thingy has a generic "connect
-an app that asks for a client ID" form (Jamie: no per-app presets): a name and
-the app's callback URL. `/memory` actions (`shared/mcp-registered-clients.mts`):
-- `mcp_register_client` `{client_name, redirect_uri}` creates a public client
-  whose row carries `owner_hash`, plus a `user#<hash>` / `mcpclient#<id>` panel
-  row. At most `MAX_READER_CLIENTS` (10) per reader, 10 per hour. It answers
-  the client with `settings`: client id, empty secret, `/authorize`, `/token`,
-  `/mcp`, `archive:read`, `pkce: true` - every value the form needs.
-- `mcp_clients` lists them (lapsed client rows dropped and cleaned up) with
-  their settings and live `connection_count`.
-- `mcp_delete_client` `{client_id}` disconnects the reader's connections
-  through it, then deletes the client and the panel row.
-- An owned client authorizes its owner only (`clientOwnerRefusal`, at the code
-  and approve steps): a reader cannot cut someone else off by deleting it.
-- `/token` refuses a client that no longer exists (401 `invalid_client`), so a
-  deleted app stops refreshing even without a connection row, and the lookup
-  renews the client's one-year ttl, so a client that only refreshes never
-  lapses.
-- `delete_profile` deletes the reader's owned clients.
-Tests: `lambda/tests/mcp-registered-clients.test.mjs`.
+The distribution's `/mcp` and `/authorize` behaviors went with it, so those
+paths reach the default behavior (the auth door). The `McpChallengeHeaders`
+response headers policy was Retain, so it was deleted by hand after the
+deploy. The `oauth*`, `mcpconn#`, `mcpclient#`, `rate#mcp…`/`rate#oauth…`
+rows and the `surface: 'mcp'` audit rows were swept the same day.
 
 ## Evals gate the deploy
 
@@ -533,13 +445,11 @@ three shared distinctive terms) and the round-3 corpus fixes; 2.4.0 (2026-10-01)
 blog source (see "Pages" below); 2.3.0 (2026-10-01) is the second QA pass: Weekly Thing audio editions (`has_audio`, chapter starts on passages), and the round-2 completeness fixes; 2.2.0 (2026-10-01) carries Jamie's answers to the QA questions (Chicago days, editorial links, the blog post canonical over its Journal copy, whole-source reads with `offset`); 2.1.0 (2026-09-30) pages every list with `offset` and counts what it leaves out; 2.0.0 is the breaking consistency pass (id-only
 `get_source`, grouped `search_archive`, `find_evidence`, one `truncated`
 block, `outputSchema` and `structuredContent`); `reference/librarian.md` lists
-it, and `tests/mcp-conventions.test.mjs` enforces it. Readers connect with the
-steps on thingy web `web/connect/index.html`; keep that page's limits and tool
-claims in step with the server. Since 1.6.0 the MCP door also serves resources
-(`shared/mcp-resources.mts`: `librarian://wt/{n}`, `blog/{id}`, `page/{id}`, `topic/{slug}`,
-`year/{yyyy}`, `on-this-day/{mm-dd}`, read through the registry tools, one quota
-unit each, audited as `resource:<kind>`) and five prompts
-(`shared/mcp-prompts.mts`), which never speak as Jamie.
+it, and `tests/mcp-conventions.test.mjs` enforces it. Since 2026-12-06 the
+version describes the tools the thingelstad.com MCP serves over tools/v1;
+that MCP owns the protocol, its resources and prompts, and the page readers
+connect from (mcp.thingelstad.com). The Librarian's own MCP served resources
+(since 1.6.0) and five prompts until it retired.
 
 ## Pages (2.4.0, 2026-10-01)
 
@@ -575,5 +485,5 @@ after every dated source; `corpus_stats` reports `page_count`. Tests:
 
 - **No end-to-end handler tests.** Mocking Bedrock + DynamoDB + S3 in Node test is non-trivial; the agent-loop path is exercised in production via real reader Q&A.
 - **No automated live QA harness for chat.** Mode/auth/conversation checks are still run manually against the live API when needed. Retrieval has a live golden suite: `lambda/scripts/golden-retrieval.mjs` (`npm run golden` in `lambda/`). Improve Thingy does not call either HTTP surface during its scheduled review.
-- **Codex conversation and MCP review.** `admin/conversation_review.py` is the private, read-only production-evidence path for Improve Thingy. `list` / `show <conversation-id>` review native conversations; `mcp-list` / `mcp-show <request-id>` review real MCP and `/tools` calls (each labelled with its stored `surface`) recorded with a 45-day TTL (14 days for rows written before 2026-09-29; the TTL is set at insert). `mcp-census --days N` aggregates the same rows per tool, client and surface: calls, owner/reader calls, distinct readers, tool errors, avg/p95/max ms, avg/max result chars, truncations, and argument keys per outcome, never values, hashes or emails. MCP lifecycle traffic is excluded, tool arguments and result evidence are bounded, and the reviewer explicitly marks the external client's prompt/final synthesis/feedback unavailable. It never signs in, sends email, creates traffic, invokes a model grader, or writes evaluator state. Raw output stays only in the active Codex run; durable findings are aggregate and anonymous.
+- **Codex conversation and MCP review.** `admin/conversation_review.py` is the private, read-only production-evidence path for Improve Thingy. `list` / `show <conversation-id>` review native conversations; `mcp-list` / `mcp-show <request-id>` review Thingy's WebMCP `/tools` calls (stored `surface: 'web'`; the Librarian's own MCP rows went with it on 2026-12-06, and the thingelstad.com MCP audits its calls in its own table) recorded with a 45-day TTL set at insert. `mcp-census --days N` aggregates the same rows per tool, client and surface: calls, owner/reader calls, distinct readers, tool errors, avg/p95/max ms, avg/max result chars, truncations, and argument keys per outcome, never values, hashes or emails. Tool arguments and result evidence are bounded, and the reviewer explicitly marks the external client's prompt/final synthesis/feedback unavailable. It never signs in, sends email, creates traffic, invokes a model grader, or writes evaluator state. Raw output stays only in the active Codex run; durable findings are aggregate and anonymous.
 - **Operator reads are private.** Static conversation reports remain available locally (`admin/operator_report.py`). The Studio `/thingy/` dashboard route retired with Studio on 2026-08-28. Any public dashboard still needs stronger owner/admin auth first.

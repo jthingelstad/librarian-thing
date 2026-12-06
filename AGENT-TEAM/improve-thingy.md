@@ -27,20 +27,21 @@ Cadence: every three days, reviewing the prior seven days of natural Thingy use.
    This path is read-only. Do not sign in to Thingy, call a Thingy HTTP
    endpoint, send a magic-link email, create synthetic conversations, invoke an
    external model grader, or write evaluator state back to DynamoDB.
-2. Collect the separate bounded MCP tool-call index from the same private,
-   read-only DynamoDB review path:
+2. Collect the separate bounded tool-call index of Thingy's WebMCP `/tools`
+   door from the same private, read-only DynamoDB review path (since
+   2026-12-06 these are web rows only: the thingelstad.com MCP keeps its call
+   log in its own table, read from its own repo):
 
    ```sh
    uv run --locked python apps/librarian/admin/conversation_review.py mcp-list \
      --days 7 --limit 30 --sort attention
    ```
 
-   Only real `tools/call` invocations appear here; MCP initialize, tool-list,
-   ping, and notification traffic is intentionally excluded. Retrieve one exact
+   Only real tool calls appear here. Retrieve one exact
    bounded tool call with `mcp-show <request-id>`. Librarian sees the selected
    tool, its arguments, bounded result evidence, runtime, and failure state. It
-   does NOT receive the external client's original prompt, final synthesis, or
-   feedback, so never infer final-answer quality from an MCP record.
+   does NOT receive the calling agent's original prompt, final synthesis, or
+   feedback, so never infer final-answer quality from a tool-call record.
 
    For the shape of use rather than single calls, `mcp-census --days 7` gives
    aggregates per tool, per client and per surface: calls, distinct readers,

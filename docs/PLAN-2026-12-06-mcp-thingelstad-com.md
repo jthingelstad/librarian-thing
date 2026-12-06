@@ -1,6 +1,7 @@
 # The thingelstad.com MCP at mcp.thingelstad.com
 
-Plan, 2026-12-06. Nothing here is built yet. Jamie asked for the shape, then
+Plan, 2026-12-06. Phases 0 to 4 were built the same day (see "Phases"); the
+"Where it stands today" section is the state before them. Jamie asked for the shape, then
 answered the first round of calls the same day:
 
 > I'd like to frame up moving it to a standalone capability, still with
@@ -355,6 +356,15 @@ spans both stacks.
 4. **Retire the Librarian's MCP** once Jamie confirms his clients have moved.
    The old `/mcp` answers with a short "moved" page and error, never a redirect:
    MCP clients follow redirects on POST inconsistently.
+   **Done 2026-12-06** (Jamie: "Approved: phase 4 of the mcp.thingelstad.com
+   plan, retire the Librarian's 'MCP'"). `/mcp` answers 410 (a JSON-RPC error
+   naming https://mcp.thingelstad.com/mcp, or a short page for a browser),
+   `/authorize` and `/register` 410, `/token` 400 `invalid_grant`, the
+   `.well-known` OAuth metadata 404, and `/` is a pointer page. The MCP and
+   OAuth code, the `/mcp` and `/authorize` behaviors, `McpChallengeHeaders`,
+   the `mcp` quota pool and Turnstile site went, and the MCP rows were swept
+   (`apps/librarian/AGENTS.md`, "The retired MCP"). Thingy's Profile meter
+   went first. tools/v1 is unchanged.
 5. **Next-gen extras in the new repo:** MCP Apps (call B), the registry listing
    (call C), completions and the AI catalog.
 
