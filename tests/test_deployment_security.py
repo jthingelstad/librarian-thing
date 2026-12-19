@@ -270,25 +270,6 @@ def test_bucket_bootstrap_keeps_logs_and_old_builds_one_month(monkeypatch) -> No
     assert "someone-elses-rule" in rules
 
 
-def test_digest_handled_failure_still_feeds_the_subscribe_failures_metric():
-    template = yaml.load(
-        (ROOT / "apps/librarian/infra/cloudformation.yaml").read_text(), Loader=yaml.BaseLoader
-    )
-    resources = template["Resources"]
-    filters = [
-        resource["Properties"]
-        for resource in resources.values()
-        if resource["Type"] == "AWS::Logs::MetricFilter"
-        and resource["Properties"]["LogGroupName"] == "LibrarianDigestLogGroup"
-    ]
-    metric = next(
-        f for f in filters if "subscribe_digest_blocked_list_failed" in f["FilterPattern"]
-    )
-    transformation = metric["MetricTransformations"][0]
-    assert transformation["MetricNamespace"] == "WeeklyThingLibrarian"
-    assert transformation["MetricName"] == "LibrarianSubscribeFailures"
-
-
 def test_no_request_policy_forwards_a_cookie():
     template = yaml.load(
         (ROOT / "apps/librarian/infra/cloudformation.yaml").read_text(), Loader=yaml.BaseLoader

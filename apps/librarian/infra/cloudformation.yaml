@@ -361,26 +361,6 @@ Resources:
         OnFailure:
           Destination: !GetAtt LibrarianEvalDlq.Arn
 
-  LibrarianSubscribeDigestRule:
-    Type: AWS::Events::Rule
-    Properties:
-      Name: weekly-thing-librarian-subscribe-digest
-      Description: Daily subscribe digest to Jamie
-      ScheduleExpression: cron(0 12 * * ? *)
-      State: ENABLED
-      Targets:
-        - Id: subscribe-digest
-          Arn: !GetAtt LibrarianDigestFunction.Arn
-          Input: '{"task":"subscribe_digest"}'
-
-  LibrarianSubscribeDigestPermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref LibrarianDigestFunction
-      Principal: events.amazonaws.com
-      SourceArn: !GetAtt LibrarianSubscribeDigestRule.Arn
-
   # This stack's alarms were retired 2026-11-03 (Jamie cut the account to a
   # handful of alarms; nobody acted on these), and the same day the one
   # sign-in alarm came back (LibrarianSignInFailuresAlarm, below). The topic
@@ -716,26 +696,6 @@ Resources:
       ScalingConfig: { MaxEnvironments: 2 }
       ThrottleConfig: { RateLimit: 100 }
 
-  LibrarianDigestFunction:
-    Type: AWS::Lambda::Function
-    Properties:
-      Architectures: [arm64]
-      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
-      Environment:
-        Variables:
-          TABLE_NAME: !Ref LibrarianTable
-          LIBRARIAN_RUNTIME_SECRET_ID: weekly-thing-librarian-runtime
-          LOG_LEVEL: !Ref LogLevel
-          THINGY_MAGIC_LINK_FROM_EMAIL: !Ref ThingyMagicLinkFromEmail
-          # The digest's Turnstile line names each site's mode.
-          TURNSTILE_MODE_WEEKLY: !Ref TurnstileModeWeekly
-      Handler: digest/handler.handler
-      MemorySize: 1024
-      ReservedConcurrentExecutions: 1
-      Role: !GetAtt LibrarianFunctionRole.Arn
-      Runtime: nodejs24.x
-      Timeout: 35
-
   # The one alarm in this stack (Jamie, 2026-11-03: "add a Librarian sign-in
   # failure alarm"). Members sign in to Thingy and Release Notes through
   # web-auth's /auth, and every step that fails on our side answers a 5xx:
@@ -774,7 +734,7 @@ Resources:
     Condition: NativeWebActive
     Properties:
       LogGroupName: !Ref NativeAuthLogs
-      FilterPattern: '?"buttondown_subscriber_create_failed" ?"buttondown_lookup_failed" ?"buttondown_subscriber_reminder_failed" ?"buttondown_subscriber_resubscribe_failed" ?"subscribe_ledger_write_failed" ?"subscribe_digest_blocked_list_failed"'
+      FilterPattern: '?"buttondown_subscriber_create_failed" ?"buttondown_lookup_failed" ?"buttondown_subscriber_reminder_failed" ?"buttondown_subscriber_resubscribe_failed" ?"subscribe_ledger_write_failed"'
       MetricTransformations:
         - MetricName: LibrarianSubscribeFailures
           MetricNamespace: WeeklyThingLibrarian
@@ -1023,22 +983,6 @@ Resources:
         - cs-protocol
         - cs(User-Agent)
 
-  LibrarianDigestLogGroup:
-    Type: AWS::Logs::LogGroup
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      LogGroupName: !Sub '/aws/lambda/${LibrarianDigestFunction}'
-      RetentionInDays: 30
-  LibrarianDigestHandledFailuresMetricFilter:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Ref LibrarianDigestLogGroup
-      FilterPattern: '"subscribe_digest_blocked_list_failed"'
-      MetricTransformations:
-        - MetricName: LibrarianSubscribeFailures
-          MetricNamespace: WeeklyThingLibrarian
-          MetricValue: "1"
 
 Outputs:
   NativeSourceBucketName:

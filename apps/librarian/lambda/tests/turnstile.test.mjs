@@ -2,7 +2,7 @@
  * Turnstile on the email-sending /auth actions (2026-10-14). Observe mode
  * records and never refuses; enforce refuses only a missing or failed
  * token, never our own outage; one token serves one address for five
- * minutes; the digest tells Jamie which firewall catches were people.
+ * minutes.
  */
 
 import assert from 'node:assert/strict';
@@ -21,7 +21,6 @@ import {
   turnstileTokenFrom,
   turnstileWidgetMismatch
 } from '../dist/shared/turnstile.mjs';
-import { composeDigest, turnstileModeNote, turnstileSummary } from '../dist/shared/subscribe-digest.mjs';
 import { subscriberStatus } from '../dist/shared/buttondown.mjs';
 
 /** A DynamoDB stand-in holding items by pk/sk; enough for Get/Put/Update. */
@@ -173,21 +172,6 @@ test('a missing token is refused on the weekly site and let through on Thingy si
   });
 });
 
-test('the digest names each site’s mode', () => {
-  assert.equal(
-    turnstileModeNote({ weekly: 'enforce', thingy: 'observe' }),
-    'enforcing on the weekly site; observing Thingy sign-in (nobody refused)'
-  );
-  assert.equal(
-    turnstileModeNote({ weekly: 'enforce', thingy: 'enforce' }),
-    'enforcing on the weekly site and Thingy sign-in'
-  );
-  assert.equal(
-    turnstileModeNote({ weekly: 'observe', thingy: 'off' }),
-    'observing the weekly site (nobody refused); off for Thingy sign-in'
-  );
-});
-
 test('enforce mode refuses a failed token and sends the visitor IP to Cloudflare', async () => {
   const db = fakeDb();
   const { calls, fetchImpl } = siteverifyAnswering({ success: false, 'error-codes': ['invalid-input-response'] });
@@ -299,105 +283,6 @@ test('a Buttondown blocked record is not a reader', () => {
   assert.equal(subscriberStatus({ type: 'regular' }), 'active');
 });
 
-const row = (over) => ({
-  sk: '2026-10-13T16:10:50Z#abcd',
-  at: '2026-10-13T16:10:50Z',
-  email: 'reader@example.com',
-  source: 'hero',
-  outcome: 'subscribed',
-  ...over
-});
-
-test('a firewalled address recorded as subscribed is not counted as a reader', () => {
-  const mail = composeDigest(
-    [row({ email: 'nickolad79@hotmail.com' }), row({ email: 'real@example.com', turnstile: 'pass' })],
-    [{ email: 'nickolad79@hotmail.com', creation_date: '2026-10-13T16:10:51Z' }],
-    new Date('2026-10-14T12:00:00Z')
-  );
-  assert.ok(mail);
-  assert.match(mail.text, /1 subscribe attempt in the last day did not end with a reader on the list \(1 did\)/);
-  assert.match(
-    mail.text,
-    /THROUGH OUR FORM[\s\S]*nickolad79@hotmail.com — Tue 11:10 AM, hero form\n  blocked subscriber — before Turnstile/
-  );
-  assert.doesNotMatch(mail.text, /STRAIGHT TO BUTTONDOWN/);
-});
-
-test('firewall catches name their Turnstile result, and a bot run is one line', () => {
-  const run = Array.from({ length: 26 }, (_, i) => ({
-    email: `bot${i}+d05425@hotmail.com`,
-    creation_date: `2026-10-13T13:2${Math.min(4, Math.floor(i / 6))}:00Z`
-  }));
-  const mail = composeDigest(
-    [
-      row({ email: 'askiba@example.com', outcome: 'blocked', turnstile: 'pass' }),
-      row({ email: 'askiba@example.com', outcome: 'blocked', turnstile: 'pass' }),
-      row({ email: 'dotted.g.m.a.il@example.com', outcome: 'blocked', turnstile: 'fail' })
-    ],
-    [...run, { email: 'loner@example.com', creation_date: '2026-10-13T20:00:00Z' }],
-    new Date('2026-10-14T12:00:00Z')
-  );
-  assert.ok(mail);
-  assert.match(mail.text, /askiba@example.com — .*\n  blocked subscriber — passed Turnstile, so probably a person/);
-  assert.equal(mail.text.match(/askiba@example.com/g).length, 1, 'a retried address is one line');
-  assert.match(mail.text, /dotted.g.m.a.il@example.com[^\n]*\n  blocked subscriber — failed Turnstile/);
-  assert.match(
-    mail.text,
-    /STRAIGHT TO BUTTONDOWN[\s\S]*- 26 addresses ending \+d05425@hotmail.com — Tue 8:20 AM to Tue 8:24 AM\n  one bot run/
-  );
-  assert.match(mail.text, /loner@example.com/);
-  assert.doesNotMatch(mail.text, /bot7\+d05425/);
-  // 2 through the form + 27 direct.
-  assert.match(mail.text, /^29 subscribe attempts .* \(none did\)/);
-});
-
-test('observe mode lists what went ahead without passing, and the day’s tally', () => {
-  // A day counted before 2026-11-28 has no sites: it reads as it always did.
-  const stats = { unknown: { subscribe: { pass: 8, fail: 2, missing: 1 }, check: { pass: 12 } } };
-  const mail = composeDigest(
-    [row({ email: 'sneaky@example.com', turnstile: 'missing' }), row({ email: 'fine@example.com', turnstile: 'pass' })],
-    [],
-    new Date('2026-10-14T12:00:00Z'),
-    { stats, mode: 'observe' }
-  );
-  assert.ok(mail, 'an unverified subscribe alone is worth an email');
-  assert.match(
-    mail.text,
-    /WENT AHEAD WITHOUT PASSING TURNSTILE[\s\S]*sneaky@example.com[^\n]*\n  subscribed — no Turnstile token/
-  );
-  assert.doesNotMatch(mail.text, /fine@example.com/);
-  assert.match(
-    mail.text,
-    /Turnstile yesterday \(observing the weekly site and Thingy sign-in \(nobody refused\)\): subscribe 8 passed, 2 failed, 1 no token; address check \/ sign-in 12 passed\./
-  );
-  assert.equal(turnstileSummary({}, 'observe'), '');
-  assert.match(
-    turnstileSummary({ unknown: { subscribe: { pass: 1 } } }, { weekly: 'enforce', thingy: 'observe' }),
-    /^Turnstile yesterday \(enforcing on the weekly site; observing Thingy sign-in \(nobody refused\)\): subscribe 1 passed\.$/
-  );
-});
-
-test('a clean day stays silent even with a Turnstile tally', () => {
-  assert.equal(
-    composeDigest([row({ turnstile: 'pass' })], [], new Date('2026-10-14T12:00:00Z'), {
-      stats: { weekly: { subscribe: { pass: 1 } } }
-    }),
-    null
-  );
-});
-
-test('refused attempts are listed, capped, so a real person refused can be found', () => {
-  const refused = Array.from({ length: 12 }, (_, i) =>
-    row({ email: `r${i}@example.com`, outcome: 'turnstile_refused', turnstile: 'fail' })
-  );
-  const mail = composeDigest(refused, [], new Date('2026-10-14T12:00:00Z'), { mode: 'enforce' });
-  assert.ok(mail);
-  assert.match(mail.text, /REFUSED BY TURNSTILE[\s\S]*r0@example.com[\s\S]*- and 2 more/);
-  assert.doesNotMatch(mail.text, /r11@example.com/);
-});
-
-// 2026-11-28: Release Notes' server is a site of its own that never refuses,
-// so its token-less checks stop counting as Thingy's.
 test('Release Notes’ server is its own site, never refused whatever the settings say', async () => {
   const db = fakeDb();
   await withEnv(
@@ -444,19 +329,6 @@ test('the tally is keyed by site, a day from before the split still reads, and t
     weekly: { subscribe: { pass: 2 } },
     'release-notes': { check: { missing: 4 } }
   });
-  assert.equal(
-    turnstileSummary(
-      {
-        weekly: { subscribe: { pass: 8, fail: 1 } },
-        thingy: { check: { missing: 2 } },
-        'release-notes': { check: { missing: 16 } }
-      },
-      { weekly: 'enforce', thingy: 'observe' }
-    ),
-    'Turnstile yesterday (enforcing on the weekly site; observing Thingy sign-in (nobody refused)): ' +
-      'the weekly site: subscribe 8 passed, 1 failed | Thingy sign-in: address check / sign-in 2 no token | ' +
-      'Release Notes’ server (no widget, never refused): address check / sign-in 16 no token.'
-  );
 });
 
 // Cloudflare's docs: check the hostname and action of a passing token. The

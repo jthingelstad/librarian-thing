@@ -1,6 +1,6 @@
 /**
  * A reader who asks to subscribe is never lost. The revive retry, the
- * suppressed-code recognition, and the digest's words are pinned here; the
+ * and suppressed-code recognition are pinned here; the
  * ledger's DynamoDB calls are exercised against a fake client.
  */
 
@@ -12,7 +12,6 @@ import {
   isSuppressedError,
   listBlockedSince
 } from '../dist/shared/buttondown.mjs';
-import { composeDigest } from '../dist/shared/subscribe-digest.mjs';
 
 function withFetch(impl, fn) {
   const originalFetch = globalThis.fetch;
@@ -68,35 +67,4 @@ test('the blocked list stops at the first record older than the window', async (
     const blocked = await listBlockedSince('2026-09-20T00:00:00Z');
     assert.deepEqual(blocked.map((b) => b.email), ['new@example.com']);
   });
-});
-
-const row = (over) => ({
-  sk: '2026-09-21T02:24:06Z#abcd', at: '2026-09-21T02:24:06Z', email: 'patrick@example.com',
-  source: 'hero', outcome: 'suppressed', buttondown_code: 'subscriber_blocked', ...over
-});
-
-test('a clean day is no email at all', () => {
-  assert.equal(composeDigest([], []), null);
-  assert.equal(composeDigest([row({ outcome: 'subscribed' }), row({ outcome: 'already_subscribed' })], []), null);
-});
-
-test('the digest names the address, the form, the reason, and where to add them', () => {
-  const mail = composeDigest(
-    [
-      row(),
-      row({ email: 'ok@example.com', outcome: 'subscribed' }),
-      row({ email: 'flaky@example.com', outcome: 'create_failed', buttondown_code: undefined, campaign_ref: 'DenseDiscovery-400' })
-    ],
-    [{ email: 'bot@example.com', creation_date: '2026-09-21T05:00:00Z' }],
-    new Date('2026-09-21T12:00:00Z')
-  );
-  assert.ok(mail);
-  assert.equal(mail.subject, 'Weekly Thing subscribe: 3 to look at — September 21');
-  assert.match(mail.text, /3 subscribe attempts in the last day did not end with a reader on the list \(1 did\)/);
-  assert.match(mail.text, /NEED YOU\n- patrick@example.com — Sun 9:24 PM, hero form\n  on the suppression list .*\(subscriber_blocked\)/);
-  assert.match(mail.text, /CAUGHT BY THE FIREWALL[\s\S]*bot@example.com/);
-  assert.match(mail.text, /FAILED ON OUR SIDE[\s\S]*flaky@example.com — .*, hero form, ref DenseDiscovery-400/);
-  assert.match(mail.text, /https:\/\/buttondown.com\/subscribers/);
-  assert.match(mail.html, /<strong>patrick@example.com/);
-  assert.doesNotMatch(mail.text, /ok@example.com/);
 });

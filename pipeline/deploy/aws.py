@@ -463,7 +463,7 @@ def configure_log_retention(stack_name: str, days: int = 30) -> None:
     session = boto3.session.Session()
     region = session.region_name or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
     account_id = boto3.client("sts").get_caller_identity()["Account"]
-    # Native and digest log groups are owned by CloudFormation. Only the
+    # Native log groups are owned by CloudFormation. Only the
     # evaluator's auto-created group needs this setup after HTTP retirement.
     for logical_id in ("LibrarianEvalFunction",):
         function_name = stack_resource_physical_id(cloudformation, stack_name, logical_id)
