@@ -15,7 +15,6 @@ import {
 } from '../shared/buttondown.mjs';
 import { eventSummary, jsonResponse, methodAndPath, normalizeHeaders, parseBody } from '../shared/http.mjs';
 import { recordAttempt, recordOutcome } from '../shared/subscribe-ledger.mjs';
-import { runSubscribeDigest } from '../shared/subscribe-digest.mjs';
 import type { LibrarianHttpEvent, LibrarianHttpResponse } from '../shared/http.mjs';
 import { magicTokenHash, validMagicCode, validMagicToken } from '../shared/magic-link.mjs';
 import {
@@ -675,8 +674,8 @@ const TURNSTILE_SURFACE: Record<string, TurnstileSurface> = {
  * Buttondown answers a firewalled create with 2xx and files the address as
  * blocked. No confirmation mail goes out, so the reader is told the truth
  * (Jamie, 2026-10-14: "recorded as suspicious and will be reviewed but is
- * not yet subscribed") and the ledger records `blocked`; Jamie reviews the
- * digest's firewall list and unblocks the real ones in Buttondown.
+ * not yet subscribed") and the ledger records `blocked`. Jamie reviews
+ * Buttondown's blocked list there (the daily digest retired 2026-12-19).
  */
 function firewalled(subscriber: unknown) {
   return String((subscriber as { type?: unknown } | null)?.type || '').toLowerCase() === 'blocked';
@@ -1180,9 +1179,5 @@ export async function handleAuthRequest(
 }
 
 export async function handler(event: LibrarianHttpEvent, context: { awsRequestId?: string } = {}) {
-  if ((event as { task?: unknown }).task === 'subscribe_digest') {
-    await loadRuntimeSecrets();
-    return runSubscribeDigest();
-  }
   return handleAuthRequest(event, context);
 }

@@ -102,7 +102,7 @@ def test_http_retirement_preserves_native_functions_and_event_workers():
     event_functions = {
         name for name, resource in resources.items() if resource["Type"] == "AWS::Lambda::Function"
     }
-    assert event_functions == {"LibrarianEvalFunction", "LibrarianDigestFunction"}
+    assert event_functions == {"LibrarianEvalFunction"}
     assert not any(
         resource["Type"].startswith("AWS::ApiGateway") or resource["Type"] == "AWS::Lambda::Url"
         for resource in resources.values()
@@ -115,14 +115,12 @@ def test_http_retirement_preserves_native_functions_and_event_workers():
         "LibrarianTable",
         "NativeSourceBucket",
         "LibrarianEvalEventSource",
-        "LibrarianSubscribeDigestRule",
     } <= resources.keys()
     for resource in resources.values():
         if resource["Type"] == "AWS::Logs::MetricFilter":
             assert resource["Properties"]["LogGroupName"] in {
                 "NativeAuthLogs",
                 "NativeArchiveLogs",
-                "LibrarianDigestLogGroup",
             }
     assert "LibrarianRawStreamUrl" not in template["Outputs"]
     for name in ("LibrarianApiUrl", "LibrarianStreamUrl"):

@@ -7,7 +7,7 @@ Operational notes for the Thingy Lambda stack. Human-facing overview lives in [`
 The native release model is documented in [`infra/NATIVE-WEB.md`](infra/NATIVE-WEB.md).
 Two Node HTTP servers (`lambda/web/`) serve the existing auth/archive routes;
 `NativeWebEnabled` creates their private candidates, live endpoints and protected
-rollback revisions. The evaluator and the separate daily digest stay event-driven.
+rollback revisions. The evaluator stays event-driven.
 HTTP is native-only. API Gateway, the legacy auth/stream Event Functions and the raw Function URL were retired on 2026-10-13. Rollback uses protected native revisions.
 Preserve native pin parameters on every deploy; `pipeline/deploy/native_release.py`
 and the sole endpoint-policy writer implement preparation and promotion.
@@ -21,8 +21,7 @@ handlers described below. Auth allows eight requests per environment and two
 environments; archive allows four requests per environment and five environments
 (measured 2026-11-04, numbers in `infra/NATIVE-WEB.md`).
 Both have the fixed Web Function memory allocation; their timeouts are 35s and
-300s. The evaluator stays an Event Function. `LibrarianDigestFunction`
-(`lambda/digest/handler.mts`) handles the existing daily subscription schedule.
+300s. The evaluator stays an Event Function.
 
 HTTP servers and evaluator in `infra/cloudformation.yaml`:
 
@@ -80,15 +79,16 @@ The site's form calls this before anything reaches Buttondown. Since
   `needs_jamie`** with a sentence telling the reader to email Jamie — never a
   502, which made the site re-post the raw form to Buttondown and its
   dead-end page (Patrick, 2026-09-20).
-- **The morning digest.** `LibrarianSubscribeDigestRule` runs
-  daily at 12:00 UTC, targeting the separate `LibrarianDigestFunction`; it mails Jamie every
-  attempt of the last day that did not end on the list, plus subscribers the
-  firewall accepted-as-blocked, or nothing on a clean day
-  (`shared/subscribe-digest.mts`, via JMAP from the magic-link sender).
+- **The morning digest (retired 2026-12-19).** A daily email listed every
+  subscribe attempt that did not end on the list. Jamie retired it with its
+  rule and function: "I don't think they are needed anymore. Turnstile is
+  working well." The ledger rows (90-day TTL), Buttondown's blocked list and
+  the structured logs carry the same facts. Its log group was Retain and
+  stays outside the stack.
 - **Our-side failures metric.** The `LibrarianSubscribeFailures` metric
   counts lookup/create/reminder/ledger failures (not suppressions). Its alarm
-  was retired 2026-11-03 with the rest of this stack's alarms; the morning
-  digest and the structured logs carry them.
+  was retired 2026-11-03 with the rest of this stack's alarms; the structured
+  logs carry them.
 - **Sign-in alarm (2026-11-03).** The stack's one alarm,
   `weekly-thing-librarian-sign-in-failures`, watches web-auth's live 5xx
   count (`AWS/Lambda/Web` `HTTPResponseStatusClass5XX`): two five-minute
@@ -100,15 +100,12 @@ The site's form calls this before anything reaches Buttondown. Since
   `LibrarianButtondownFailures`.
 - **Firewalled is not subscribed (2026-10-14).** Buttondown answers a create
   its firewall catches with 2xx and files the address as `type: blocked`.
-  The ledger records `blocked` (it said `subscribed` before, and the digest
-  counted those as readers), and `subscriberStatus` maps `blocked` to
+  The ledger records `blocked` (it said `subscribed` before), and `subscriberStatus` maps `blocked` to
   `inactive`, so a firewalled address is never sent a Thingy sign-in. The
   reader is told the truth (Jamie, 2026-10-14): subscribe answers
   `needs_jamie` and check a 403 `under_review`, both saying the address was
-  flagged as suspicious, is recorded for review and isn't subscribed yet. The
-  digest splits firewall catches into "through our form" (with each row's
-  Turnstile result) and "straight to Buttondown" (bots; a `+tag@domain`
-  run of three or more is one line).
+  flagged as suspicious, is recorded for review and isn't subscribed yet. A
+  real person caught there is unblocked by hand in Buttondown.
 
 ### The blog's form (2026-10-21)
 
@@ -131,12 +128,11 @@ notes."): `check` with `source: release-notes` for an address it has
 already proved with an emailed code (status only, nothing mailed; again
 every nine days), and `subscribe` with `attribution: {ref: release-notes}`
 when the person asks to be added, so Buttondown tags them
-`source:release-notes` and the ledger and digest name the
+`source:release-notes` and the ledger names the
 `release-notes form`. A server has no widget, so Turnstile gives the
 source a site of its own, `release-notes`, that observes whatever any
 setting says (2026-11-28; it was counted as `thingy` before, and was 16 of
-Thingy's 24 checks in two weeks); its subscribes are listed in the digest as
-going ahead without a token. Nothing authenticates that server: any caller
+Thingy's 24 checks in two weeks); its subscribes go ahead without a token. Nothing authenticates that server: any caller
 can send `source: release-notes` (or `thingy`) and skip the weekly site's
 enforcement, as before the split. Closing that needs the server to prove
 who it is. Tests:
@@ -200,9 +196,8 @@ runtime secret; it was made with the `cf` CLI on Otto.
   uses). A token presented for another address fails.
 - **Evidence.** The ledger row carries `turnstile`; `turnstile#stats` /
   `<Central day>` counts `<site>_<surface>_<result>` (since 2026-11-28;
-  `<surface>_<result>` before, read as site `unknown`); the digest prints
-  yesterday's tally by site and lists subscribes that went ahead without
-  passing. Each `turnstile_checked` log line carries `site`, `source` (a
+  `<surface>_<result>` before, read as site `unknown`); nothing reads the tally
+  since the digest retired (2026-12-19). Each `turnstile_checked` log line carries `site`, `source` (a
   listed name, `none` or `unlisted`), `client` (`browser`, `headless`,
   `script`, `bot`, `empty` or `other`, from the user agent) and `origin`
   (`listed`, `other` or `none`), and never the address, token, IP or raw
@@ -252,7 +247,7 @@ The `--skip-corpus-upload` flag is the **default for any code-only change**. Ful
 Deploy steps:
 
 1. Smoke-test the three Thingy model buckets — refuses to deploy if any configured default/fast/advanced model isn't invokable from this account.
-2. Package the shared modules for the evaluator/digest Event Functions and both native HTTP servers.
+2. Package the shared modules for the evaluator Event Function and both native HTTP servers.
 3. Upload the Event worker bundle under `code/auth-lambda/` and versioned immutable native bundles to `NativeSourceBucket`.
 4. If not `--skip-corpus-upload`: upload all three API corpora — Weekly Thing corpus + graph, blog corpus, and podcast corpus.
 5. CloudFormation `update-stack` with the new code keys and settings. No credential travels with a deploy: the Lambdas read them from the hand-kept `weekly-thing-librarian-runtime` secret.
@@ -329,8 +324,8 @@ resolved into plaintext configuration. A new credential goes into the secret (by
 | `LOG_LEVEL` | both | `INFO` default |
 | `AUTH_RATE_LIMIT_MAX` | auth | Hourly cap per IP |
 | `SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX` | auth | Optional; hourly subscribe + resend cap per address, default 5 |
-| `TURNSTILE_MODE` | auth, digest | Optional; `off` / `observe` / `enforce` for every site without its own setting, default `DEFAULT_TURNSTILE_MODE` in `shared/turnstile.mts` (`observe`) |
-| `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY` | auth, digest | Optional per-site overrides; the stack sets `TURNSTILE_MODE_WEEKLY` from `TurnstileModeWeekly` (`enforce` since 2026-10-20). `TURNSTILE_MODE_MCP` went with the MCP's email step on 2026-12-06 |
+| `TURNSTILE_MODE` | auth | Optional; `off` / `observe` / `enforce` for every site without its own setting, default `DEFAULT_TURNSTILE_MODE` in `shared/turnstile.mts` (`observe`) |
+| `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY` | auth | Optional per-site overrides; the stack sets `TURNSTILE_MODE_WEEKLY` from `TurnstileModeWeekly` (`enforce` since 2026-10-20). `TURNSTILE_MODE_MCP` went with the MCP's email step on 2026-12-06 |
 | `TURNSTILE_SECRET_KEY` | auth | From the runtime secret; without it every check records `unconfigured` and goes ahead |
 | `THINGY_DEFAULT_MODEL` | all | `claude-sonnet-5-5` (Anthropic API id); main chat/default persona work |
 | `THINGY_FAST_MODEL` | all | `claude-haiku-5-5` (2026-10-08, was `claude-haiku-4-5`); small structured/background work (preflight, welcome, thank-you, the eval reviewer) |

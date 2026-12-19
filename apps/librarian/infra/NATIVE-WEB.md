@@ -3,8 +3,8 @@
 Two Node 24 HTTP servers replace the auth and streaming HTTP entry points.
 Thingy's static site, API contract, OAuth issuer, sessions, archive tools and
 DynamoDB rows keep their existing contracts. The evaluator remains an Event
-Function. The daily subscription digest has a separate Event Function on the
-existing schedule.
+Function. The daily subscription digest and its Event Function retired on
+2026-12-19.
 
 The native archive loads gzip JSON incrementally, stores embeddings in
 binary64 arrays, and shares pending corpus/index loads. The archive ceiling is
@@ -109,8 +109,8 @@ standard CloudFront metric and its access logs are in CloudWatch Logs.
 For a rollback, preserve current artifact parameters and set live revision IDs
 to the protected previous native IDs through CloudFormation, then read both
 public surfaces back. API Gateway, the legacy HTTP Event Functions and raw
-Function URL were retired on 2026-10-13 at Jamie's direction. The evaluator and
-digest remain Event Functions; WT Builder uses the stable Librarian hostname.
+Function URL were retired on 2026-10-13 at Jamie's direction. The evaluator
+remains an Event Function; WT Builder uses the stable Librarian hostname.
 
 ## Acceptance
 
