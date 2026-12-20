@@ -59,6 +59,7 @@ import {
   passThroughPreflight
 } from '../shared/prompt-preflight.mjs';
 import { errorFields, truthyEnv } from '../shared/logging.mjs';
+import { READER_CLOSED, readerClosedStream } from '../shared/stream-cancel.mjs';
 import { checkRateLimit } from '../shared/rate-limit.mjs';
 import {
   chatDailyQuota,
@@ -2088,6 +2089,21 @@ export async function handleStreamRequest(
       duration_ms: Math.round(performance.now() - start)
     });
   } catch (error) {
+    // A reader who closes the page mid-answer aborts the model call
+    // (APIUserAbortError) through the stream's signal. Nothing failed and
+    // nobody is left to answer, so it is a cancellation, not a
+    // request_failed (which the handled-failures metric counts; #85).
+    if (readerClosedStream(responseStream.signal)) {
+      outcomeStatus = 499;
+      outcomeReason = READER_CLOSED;
+      logEvent('info', 'request_cancelled', {
+        ...summary,
+        subscriber_hash: subscriberHash,
+        reason: READER_CLOSED,
+        error_type: errorFields(error).error_type
+      });
+      return;
+    }
     outcomeStatus = 500;
     outcomeReason = 'unhandled_error';
     logEvent(

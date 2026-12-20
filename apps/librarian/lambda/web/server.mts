@@ -5,6 +5,7 @@ import { PassThrough, Readable } from 'node:stream';
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { allowedOrigins } from '../shared/http.mjs';
+import { READER_CLOSED, SERVER_TIMEOUT } from '../shared/stream-cancel.mjs';
 import type { LibrarianHttpEvent, LibrarianHttpResponse } from '../shared/http.mjs';
 
 type Stream = PassThrough & { start?: (status: number, headers: Record<string, string>) => void; signal?: AbortSignal };
@@ -82,17 +83,21 @@ export function makeServer(dispatch: { auth: Auth } | { archive: Archive }, time
     const stream: Stream = new PassThrough({ highWaterMark: 64 * 1024 });
     stream.signal = abort.signal;
     stream.on('error', () => {});
-    stream.on('close', () => abort.abort());
-    const cancel = () => {
-      abort.abort();
+    // The abort's reason says who ended the work: the reader (the request
+    // aborted, or the response stream closed under us) or the server's own
+    // time limit. Only the second is a fault (shared/stream-cancel.mts).
+    stream.on('close', () => abort.abort(READER_CLOSED));
+    const cancel = (reason: string) => {
+      abort.abort(reason);
       stream.destroy();
     };
-    c.req.raw.signal.addEventListener('abort', cancel, { once: true });
-    const timer = setTimeout(cancel, timeoutSeconds * 1000);
+    const readerLeft = () => cancel(READER_CLOSED);
+    c.req.raw.signal.addEventListener('abort', readerLeft, { once: true });
+    const timer = setTimeout(() => cancel(SERVER_TIMEOUT), timeoutSeconds * 1000);
     timer.unref();
     stream.once('close', () => {
       clearTimeout(timer);
-      c.req.raw.signal.removeEventListener('abort', cancel);
+      c.req.raw.signal.removeEventListener('abort', readerLeft);
     });
     return await new Promise<Response>((resolve, reject) => {
       let started = false;
