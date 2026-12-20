@@ -6,14 +6,14 @@
  */
 export const READER_CLOSED = 'reader_closed';
 export const SERVER_TIMEOUT = 'server_timeout';
+/** The stream closed after the route ended it itself (an answer, or its own deadline). */
+export const RESPONSE_ENDED = 'response_ended';
 
 /**
- * True when the stream's signal was aborted because the reader went away.
- * An abort with no named reason counts as the reader's too: the stream
- * closing under us is the only other way the signal fires. The server's
- * time limit is never the reader's.
+ * True only when the stream's signal was aborted because the reader went
+ * away. The server's time limit and a close after the route ended the
+ * stream itself (its own deadline included) are never the reader's.
  */
 export function readerClosedStream(signal: AbortSignal | undefined): boolean {
-  if (!signal?.aborted) return false;
-  return signal.reason !== SERVER_TIMEOUT;
+  return Boolean(signal?.aborted) && signal?.reason === READER_CLOSED;
 }

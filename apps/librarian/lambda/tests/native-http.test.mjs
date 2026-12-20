@@ -234,7 +234,11 @@ test('native responses keep a route cache-control only when nothing per-reader i
     ['/sets-cookie', {}]
   ]) {
     const res = await app.request(path, init);
-    assert.equal(res.headers.get('cache-control'), 'no-store', `${init.method || 'GET'} ${path} ${JSON.stringify(init)}`);
+    assert.equal(
+      res.headers.get('cache-control'),
+      'no-store',
+      `${init.method || 'GET'} ${path} ${JSON.stringify(init)}`
+    );
     await res.text();
   }
   const silent = makeServer({ auth: async () => ({ statusCode: 200, headers: {}, body: '{}' }) }, 35);
@@ -322,8 +326,9 @@ test('the native request record makes via_edge true for CloudFront traffic', asy
   assert.equal(shape.via_edge, false);
 });
 
-test('a reader who leaves aborts with reader_closed; the server limit with server_timeout (#85)', async () => {
-  const { readerClosedStream, READER_CLOSED, SERVER_TIMEOUT } = await import('../dist/shared/stream-cancel.mjs');
+test('a reader who leaves aborts with reader_closed; the server limit and the route ending its stream do not (#85)', async () => {
+  const { readerClosedStream, READER_CLOSED, RESPONSE_ENDED, SERVER_TIMEOUT } =
+    await import('../dist/shared/stream-cancel.mjs');
   let readerSignal;
   const app = makeServer(
     {
@@ -362,9 +367,29 @@ test('a reader who leaves aborts with reader_closed; the server limit with serve
   assert.equal(readerClosedStream(timedSignal), false, 'the server time limit is a fault, never the reader leaving');
   await timedReader.cancel().catch(() => {});
 
+  // The route ending the stream itself (its own 180s deadline calls
+  // stream.end()) closes it once the reader has read it: not the reader's.
+  let endedSignal;
+  const ending = makeServer(
+    {
+      archive: async (_request, stream) => {
+        endedSignal = stream.signal;
+        stream.start(200, { 'content-type': 'text/event-stream' });
+        stream.write('event: error\ndata: {}\n\n');
+        stream.end();
+      }
+    },
+    300
+  );
+  const ended = await ending.request('/chat', { method: 'POST', body: '{}' });
+  await ended.text();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(endedSignal.reason, RESPONSE_ENDED);
+  assert.equal(readerClosedStream(endedSignal), false, 'the route ending its own stream is never the reader leaving');
+
   assert.equal(readerClosedStream(undefined), false);
   assert.equal(readerClosedStream(new AbortController().signal), false, 'a live stream was not cancelled');
   const bare = new AbortController();
   bare.abort();
-  assert.equal(readerClosedStream(bare.signal), true, 'an unnamed abort is the stream closing under us');
+  assert.equal(readerClosedStream(bare.signal), false, 'only a named reader_closed counts');
 });

@@ -5,7 +5,7 @@ import { PassThrough, Readable } from 'node:stream';
 import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { allowedOrigins } from '../shared/http.mjs';
-import { READER_CLOSED, SERVER_TIMEOUT } from '../shared/stream-cancel.mjs';
+import { READER_CLOSED, RESPONSE_ENDED, SERVER_TIMEOUT } from '../shared/stream-cancel.mjs';
 import type { LibrarianHttpEvent, LibrarianHttpResponse } from '../shared/http.mjs';
 
 type Stream = PassThrough & { start?: (status: number, headers: Record<string, string>) => void; signal?: AbortSignal };
@@ -84,9 +84,11 @@ export function makeServer(dispatch: { auth: Auth } | { archive: Archive }, time
     stream.signal = abort.signal;
     stream.on('error', () => {});
     // The abort's reason says who ended the work: the reader (the request
-    // aborted, or the response stream closed under us) or the server's own
-    // time limit. Only the second is a fault (shared/stream-cancel.mts).
-    stream.on('close', () => abort.abort(READER_CLOSED));
+    // aborted, or the stream closed before the route ended it), the route
+    // itself (it ended the stream: an answer, or its own deadline), or the
+    // server's time limit. Only the reader's is a cancellation
+    // (shared/stream-cancel.mts); the first reason wins.
+    stream.on('close', () => abort.abort(stream.writableEnded ? RESPONSE_ENDED : READER_CLOSED));
     const cancel = (reason: string) => {
       abort.abort(reason);
       stream.destroy();
