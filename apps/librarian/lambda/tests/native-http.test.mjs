@@ -321,3 +321,50 @@ test('the native request record makes via_edge true for CloudFront traffic', asy
   await app.request('/health');
   assert.equal(shape.via_edge, false);
 });
+
+test('a reader who leaves aborts with reader_closed; the server limit with server_timeout (#85)', async () => {
+  const { readerClosedStream, READER_CLOSED, SERVER_TIMEOUT } = await import('../dist/shared/stream-cancel.mjs');
+  let readerSignal;
+  const app = makeServer(
+    {
+      archive: async (_request, stream) => {
+        readerSignal = stream.signal;
+        stream.start(200, { 'content-type': 'text/event-stream' });
+        stream.write('data: {}\n\n');
+      }
+    },
+    300
+  );
+  const response = await app.request('/chat', { method: 'POST', body: '{}' });
+  const reader = response.body.getReader();
+  await reader.read();
+  await reader.cancel();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readerSignal.reason, READER_CLOSED);
+  assert.equal(readerClosedStream(readerSignal), true);
+
+  let timedSignal;
+  const slow = makeServer(
+    {
+      archive: async (_request, stream) => {
+        timedSignal = stream.signal;
+        stream.start(200, { 'content-type': 'text/event-stream' });
+        stream.write('data: {}\n\n');
+      }
+    },
+    0.05
+  );
+  const timed = await slow.request('/chat', { method: 'POST', body: '{}' });
+  const timedReader = timed.body.getReader();
+  await timedReader.read();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(timedSignal.reason, SERVER_TIMEOUT);
+  assert.equal(readerClosedStream(timedSignal), false, 'the server time limit is a fault, never the reader leaving');
+  await timedReader.cancel().catch(() => {});
+
+  assert.equal(readerClosedStream(undefined), false);
+  assert.equal(readerClosedStream(new AbortController().signal), false, 'a live stream was not cancelled');
+  const bare = new AbortController();
+  bare.abort();
+  assert.equal(readerClosedStream(bare.signal), true, 'an unnamed abort is the stream closing under us');
+});
