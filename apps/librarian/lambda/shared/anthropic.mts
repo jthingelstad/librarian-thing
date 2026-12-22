@@ -60,7 +60,7 @@ export function anthropicTools(entries: readonly unknown[]): Anthropic.Tool[] {
   return tools;
 }
 
-// Sonnet 5.5 and Opus 5.5 return the notes they write between tool calls as
+// Sonnet 5.5 and Opus 5.6 return the notes they write between tool calls as
 // thinking blocks, empty unless thinking.display is 'updates', which is still
 // a beta. Their reasoning stays empty under 'updates'; only the notes carry text.
 export const PROGRESS_UPDATES_BETA = 'thinking-display-updates-2026-08-18';
@@ -68,7 +68,7 @@ export const PROGRESS_UPDATES_BETA = 'thinking-display-updates-2026-08-18';
 const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 // Medium is the documented starting point for chat and multistep tool use on
-// Sonnet 5.5, and Opus 5.5's own default. THINGY_EFFORT overrides it.
+// Sonnet 5.5, and Opus 5.6's own default. THINGY_EFFORT overrides it.
 function agentEffort(): (typeof AGENT_EFFORTS)[number] {
   const value = String(process.env.THINGY_EFFORT || '').trim();
   return (AGENT_EFFORTS as readonly string[]).includes(value) ? (value as (typeof AGENT_EFFORTS)[number]) : 'medium';

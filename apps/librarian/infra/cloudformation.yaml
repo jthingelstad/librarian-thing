@@ -328,7 +328,7 @@ Resources:
           # 5.5 replaced Haiku 4.5 as the fast model on 2026-10-08.
           THINGY_DEFAULT_MODEL: "claude-sonnet-5-5"
           THINGY_FAST_MODEL: "claude-haiku-5-5"
-          THINGY_PREMIUM_MODEL: "claude-opus-5-5"
+          THINGY_PREMIUM_MODEL: "claude-opus-5-6"
           THINGY_EFFORT: !Ref ThingyEffort
       Handler: eval/handler.handler
       MemorySize: 1024
@@ -529,7 +529,7 @@ Resources:
           # 5.5 replaced Haiku 4.5 as the fast model on 2026-10-08.
           THINGY_DEFAULT_MODEL: "claude-sonnet-5-5"
           THINGY_FAST_MODEL: "claude-haiku-5-5"
-          THINGY_PREMIUM_MODEL: "claude-opus-5-5"
+          THINGY_PREMIUM_MODEL: "claude-opus-5-6"
           THINGY_EFFORT: !Ref ThingyEffort
           LIBRARIAN_NATIVE_HTTP: '1'
           LIBRARIAN_SOURCE_REVISION: !Ref NativeBuildId
@@ -620,7 +620,7 @@ Resources:
           # 5.5 replaced Haiku 4.5 as the fast model on 2026-10-08.
           THINGY_DEFAULT_MODEL: "claude-sonnet-5-5"
           THINGY_FAST_MODEL: "claude-haiku-5-5"
-          THINGY_PREMIUM_MODEL: "claude-opus-5-5"
+          THINGY_PREMIUM_MODEL: "claude-opus-5-6"
           THINGY_EFFORT: !Ref ThingyEffort
           BEDROCK_EMBEDDING_MODEL: "us.cohere.embed-v4:0"
           BEDROCK_RERANK_MODEL: "cohere.rerank-v3-5:0"
