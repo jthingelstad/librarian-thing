@@ -1,4 +1,4 @@
-"""The blog round's labeller: one Opus 5.5 call per post reads it the way the
+"""The blog round's labeller: one Opus 5.6 call per post reads it the way the
 10-21 overhaul did (topics, subjects, gist, kind, place, substance,
 evergreen) and files it against the catalog in library.db.
 
@@ -15,7 +15,7 @@ seems to lack as ``missing``: both are for the agent to judge, never filed
 by the round. Weekly Thing (WT Builder's), Featured (decided on Sundays) and
 the retired names are not offered at all.
 
-Server-side fallback is on (``fallbacks="default"``): when Opus 5.5 is
+Server-side fallback is on (``fallbacks="default"``): when Opus 5.6 is
 overloaded or declines in a category the fallback covers, the API answers
 from its fallback model, and the label records the model that answered.
 """
@@ -338,12 +338,12 @@ def _usage(message: Any) -> dict[str, int]:
 
 
 def file_post(client: Any, conn: sqlite3.Connection, catalog: Catalog, source_id: str) -> Filing:
-    """Label and file one post. A refusal or a cut-off answer comes back
-    with ``stop`` set and nothing filed."""
+    """Label and file one post. A refusal, a cut-off answer or one that never
+    matched the schema comes back with ``stop`` set and nothing filed."""
     message = client.beta.messages.create(**request(conn, catalog, source_id))
     model = getattr(message, "model", None) or MODEL
     usage = _usage(message)
-    if message.stop_reason in ("refusal", "max_tokens"):
+    if message.stop_reason in ("refusal", "max_tokens", "schema_enforcement_failed"):
         return Filing(source_id, {}, [], "", "", "", model, usage, stop=message.stop_reason)
     text = next((block.text for block in message.content if block.type == "text"), "")
     answer = json.loads(text)

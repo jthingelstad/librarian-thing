@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[4]
 
 MODELS = {
     "sonnet": "claude-sonnet-5-5",
-    "opus": "claude-opus-5-5",
+    "opus": "claude-opus-5-6",
     "haiku": "claude-haiku-5-5",
 }
 
@@ -32,7 +32,8 @@ MODELS = {
 # NOTE: the claude-sonnet-5 rates mirror 4.6 as a provisional placeholder —
 # confirm against Anthropic's pricing page and correct if they differ.
 # Sonnet 5.5 and Opus 5.5 (2026-10-22, the Library Agent's labeller and alt
-# writer) are priced from the 5-minute cache write.
+# writer) are priced from the 5-minute cache write. Opus 5.6 (2026-12-22)
+# costs the same as 5.5, whose row stays so historical runs still price.
 # claude-haiku-5-5 (2026-10-08) is priced for prompts up to 100K tokens;
 # past that it is $0.50 in / $2.50 out / $0.05 cache read / $0.625 cache
 # write, which this flat table does not model. It also counts about 30% more
@@ -40,6 +41,7 @@ MODELS = {
 # historical runs still price.
 RATES_USD_PER_MTOK: dict[str, dict[str, float]] = {
     "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_create": 2.50},
+    "claude-opus-5-6": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_create": 5.00},
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_create": 5.00},
     "claude-sonnet-5": {"input": 3.00, "output": 15.00, "cache_read": 0.30, "cache_create": 3.75},
     "claude-sonnet-4-6": {"input": 3.00, "output": 15.00, "cache_read": 0.30, "cache_create": 3.75},

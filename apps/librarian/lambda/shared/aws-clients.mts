@@ -18,7 +18,7 @@ export const FAST_THINGY_MODEL = 'claude-haiku-5-5';
 // Supporters and the owner get the Opus tier (Jamie's call, 2026-09-02).
 // THINGY_ADVANCED_MODEL, the old third slot, was a Dispatch-era artifact
 // that no code path ever invoked; premium replaces it with a real route.
-export const PREMIUM_THINGY_MODEL = 'claude-opus-5-5';
+export const PREMIUM_THINGY_MODEL = 'claude-opus-5-6';
 
 export function thingyDefaultModel() {
   return process.env.THINGY_DEFAULT_MODEL || DEFAULT_THINGY_MODEL;
@@ -48,11 +48,11 @@ export function modelAcceptsSamplingParams(modelId: string) {
   return SAMPLING_MODEL_RE.test(String(modelId || ''));
 }
 
-// Sonnet 5.5, Opus 5.5 and Fable 5.1 always think, take an effort level, and
+// Sonnet 5.5, Opus 5.5 and 5.6, and Fable 5.1 always think, take an effort level, and
 // return the notes they write between tool calls as thinking blocks
 // (chat/runtime.mts asks for those notes back). Older models get none of it.
 export function modelWritesProgressUpdates(modelId: string) {
-  return /(sonnet-5-5|opus-5-5|fable-5-1)/.test(modelId);
+  return /(sonnet-5-5|opus-5-[56]|fable-5-1)/.test(modelId);
 }
 
 export function embeddingModel() {

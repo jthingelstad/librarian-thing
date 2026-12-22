@@ -765,7 +765,7 @@ class LabellerTests(Library):
     def test_request_and_answer(self):
         catalog = filing.load_catalog(self.conn)
         request = filing.request(self.conn, catalog, "blog-100")
-        self.assertEqual(request["model"], "claude-opus-5-5")
+        self.assertEqual(request["model"], "claude-opus-5-6")
         self.assertEqual(request["fallbacks"], "default")
         self.assertEqual(request["system"][0]["cache_control"], {"type": "ephemeral"})
         self.assertIn("[Photo: A dock on a calm lake]", request["messages"][0]["content"])
@@ -787,7 +787,7 @@ class LabellerTests(Library):
             "reason": "A family day out.",
         }
         message = SimpleNamespace(
-            model="claude-opus-5-5",
+            model="claude-opus-5-6",
             stop_reason="end_turn",
             content=[SimpleNamespace(type="text", text=json.dumps(answer))],
             usage=SimpleNamespace(input_tokens=10, output_tokens=5),
@@ -800,6 +800,11 @@ class LabellerTests(Library):
         self.assertEqual(result.labels["kind"], "photo")
         message.stop_reason = "refusal"
         self.assertEqual(filing.file_post(client, self.conn, catalog, "blog-100").picks, [])
+        # Opus 5.6 can stop with JSON that never matched the schema: not an answer.
+        message.stop_reason = "schema_enforcement_failed"
+        message.content = [SimpleNamespace(type="text", text='{"topics": ["la')]
+        stopped = filing.file_post(client, self.conn, catalog, "blog-100")
+        self.assertEqual((stopped.stop, stopped.picks), ("schema_enforcement_failed", []))
 
 
 if __name__ == "__main__":

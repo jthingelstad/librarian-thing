@@ -162,9 +162,9 @@ test('progress notes stream and narrate, but never join the answer text', async 
   assert.deepEqual(result.message.content, message.content);
 });
 
-test('only the 5.5 generation asks for progress updates', () => {
+test('only the 5.5 generation and Opus 5.6 ask for progress updates', () => {
   assert.match(PROGRESS_UPDATES_BETA, /^thinking-display-updates-/);
-  for (const model of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1']) {
+  for (const model of ['claude-sonnet-5-5', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-1']) {
     assert.equal(modelWritesProgressUpdates(model), true, model);
     assert.equal(modelAcceptsSamplingParams(model), false, model);
   }
@@ -184,11 +184,11 @@ test('streamMessage returns tool use blocks whole', async () => {
   assert.equal(result.stopReason, 'tool_use');
 });
 
-test('the 5.5 models think at medium effort with progress updates and no temperature', () => {
+test('the chat models think at medium effort with progress updates and no temperature', () => {
   const saved = process.env.THINGY_EFFORT;
   delete process.env.THINGY_EFFORT;
   try {
-    for (const model of ['claude-sonnet-5-5', 'claude-opus-5-5']) {
+    for (const model of ['claude-sonnet-5-5', 'claude-opus-5-6', 'claude-opus-5-5']) {
       assert.deepEqual(agentInferenceConfig(model), {
         max_tokens: 16000,
         thinking: { type: 'adaptive', display: 'updates' },
@@ -242,6 +242,7 @@ test('sampling params go only to the older models that take them', () => {
     'claude-haiku-5-5',
     'claude-sonnet-5',
     'claude-sonnet-5-5',
+    'claude-opus-5-6',
     'claude-opus-5-5',
     'claude-opus-4-7',
     'claude-opus-4-8',
