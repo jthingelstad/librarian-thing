@@ -24,7 +24,10 @@ echo "==> Python 3/4: locked dependency audit"
 uv export --locked --no-dev --no-emit-project --format requirements-txt \
   | sed '/^-e \.\/librarian-core$/d' \
   > "$verification_tmp/requirements.txt"
+# CVE-2026-137940 is in Pillow's ImageMath, which nothing here calls, and no release
+# fixes it yet (2026-12-23, Pillow 13.0.0). Drop the exception when one does.
 uvx --from pip-audit==2.10.1 pip-audit \
+  --ignore-vuln CVE-2026-137940 \
   --requirement "$verification_tmp/requirements.txt" --disable-pip
 
 echo "==> Python 4/4: pytest"
