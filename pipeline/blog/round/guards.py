@@ -49,8 +49,9 @@ KIND_ORDER = {"trip": 0, "series": 1, "project": 2, "topic": 3, "kept": 4, "feat
 # markdown image around it.
 _ALT_FORBIDDEN = re.compile(r"[\"<>&\[\]\n\r]")
 _IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-_ALT_ATTR_RE = re.compile(r"""\balt\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
-_SRC_ATTR_RE = re.compile(r"""\bsrc\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
+# The attribute itself, never the tail of another (data-src, data-alt).
+_ALT_ATTR_RE = re.compile(r"""(?<![\w-])alt\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
+_SRC_ATTR_RE = re.compile(r"""(?<![\w-])src\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)[^)]*\)")
 
 
@@ -199,6 +200,9 @@ def splice_alt(content: str, src: str, alt: str) -> tuple[str | None, str]:
         if not found or html.unescape(found.group(2)) != src:
             continue
         current = _ALT_ATTR_RE.search(tag)
+        if current is not None and current.group(1) == "'" and "'" in alt:
+            # alt='Jamie's dog' would end the attribute at the apostrophe.
+            return None, "the image's alt is in single quotes and the alt has an apostrophe"
         if current is None or not current.group(2).strip():
             spots.append((match.start(), match.end(), _with_alt(tag, alt)))
     for match in _MD_IMAGE_RE.finditer(content):

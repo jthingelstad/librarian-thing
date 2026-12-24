@@ -506,7 +506,9 @@ _CURRENTLY_LINE_RE = re.compile(
 
 
 def _img_attr(tag: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*=\s*([\"\'])(.*?)\1", tag, re.I | re.S)
+    # The attribute itself, never the tail of another: "\bsrc" also matched
+    # inside data-src, so a lazy-loading tag gave its placeholder as the URL.
+    match = re.search(rf"(?<![\w-]){name}\s*=\s*([\"\'])(.*?)\1", tag, re.I | re.S)
     return " ".join((match.group(2) if match else "").split())
 
 
