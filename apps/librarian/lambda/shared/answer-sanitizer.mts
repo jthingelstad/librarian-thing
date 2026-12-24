@@ -1,10 +1,12 @@
 const WT_ARCHIVE_URL_RE = /(?<!\]\()https?:\/\/weekly\.thingelstad\.com\/archive\/(\d+)\/?/gi;
 const WT_ARCHIVE_PATH_RE = /(?<![A-Za-z0-9(])`?\/archive\/(\d+)\/`?/gi;
 // A bare address, with the parentheses and brackets it opens itself (a
-// Wikipedia title, a filter[name]=) and any angle brackets round it. The first two arms match what is already a
-// markdown link (its label may be a photo), or code, so an address inside one is left as it is.
+// Wikipedia title, a filter[name]=) and any angle brackets round it. The first
+// three arms match what is already a markdown link (its label may be a photo),
+// a link's destination alone (its label may span lines or hold an escaped
+// bracket), or code, so an address inside one is left as it is.
 const RAW_URL_RE =
-  /\[(?:[^[\]\n]|\[[^\]\n]*\])*\]\((?:[^()\s]|\([^()\s]*\))*[^)\n]*\)|`[^`\n]*`|<?(https?:\/\/(?:[^\s<>()[\]"`]|\([^\s<>()[\]"`]*\)|\[[^\s<>()[\]"`]*\])+)>?/gi;
+  /\[(?:[^[\]\n]|\[[^\]\n]*\])*\]\((?:[^()\s]|\([^()\s]*\))*[^)\n]*\)|\]\((?:[^()\s]|\([^()\s]*\))+[^)\n]*\)|`[^`\n]*`|<?(https?:\/\/(?:[^\s<>()[\]"`]|\([^\s<>()[\]"`]*\)|\[[^\s<>()[\]"`]*\])+)>?/gi;
 const PROCESS_NARRATION_RE =
   /\b(?:let me\s+(?:pull|look|search|check|find|tell|dig|synthesize|compile|assemble|gather|summarize|write up|put(?:\s+this)?\s+together)|i(?: have|(?:'|’)ve got) (?:everything|what) i need|i have enough(?:\s+to\b)?|i found enough|i can now answer|(?:now\s+)?i (?:now )?have a (?:good|clear|full|complete|solid|rich) (?:picture|sense|view)|i(?:'|’)ll\s+(?:pull|look|search|check|find|dig|compile|assemble))\b/i;
 // Internal tool names (snake_case) narrated as subjects - "The quote_search

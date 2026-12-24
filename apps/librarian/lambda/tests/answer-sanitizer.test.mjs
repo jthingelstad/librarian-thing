@@ -131,6 +131,8 @@ test('a bare address becomes a link that opens, whatever stands round it', () =>
       'at https://example.com/s?filter[category]=news.',
       'at [example.com/s?filter[category]=news](https://example.com/s?filter[category]=news).'
     ],
+    ['[the full\narticle](https://example.com/article)', '[the full\narticle](https://example.com/article)'],
+    ['[a \\] b](https://example.com/article_(x))', '[a \\] b](https://example.com/article_(x))'],
     ['<https://example.com/a>', '[example.com/a](https://example.com/a)'],
     ['(see https://example.com/a) ok', '(see [example.com/a](https://example.com/a)) ok']
   ];
