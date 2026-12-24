@@ -460,7 +460,11 @@ def run(
         _backup_live(mbid, live_body)
         try:
             _with_retry(
-                lambda: microblog.update_post_content(url, new_live), what="write", mbid=mbid
+                lambda: microblog.update_post_content(
+                    url, new_live, categories=microblog._categories(props)
+                ),
+                what="write",
+                mbid=mbid,
             )
         except Exception as exc:  # noqa: BLE001
             n_failed += 1

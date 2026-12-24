@@ -24,7 +24,9 @@ import html
 import logging
 import os
 import re
+import sys
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -247,42 +249,42 @@ def source_for_url(post_url: str) -> dict[str, Any]:
     return props
 
 
-def update_post_content(post_url: str, new_content_md: str) -> None:
-    """Send a Micropub ``update`` action that replaces the ``content``
-    property of one post. Returns on success; raises on transport / HTTP
-    error.
+def _round_micropub() -> Any:
+    """The blog round's Micropub client (``round/micropub.py``), the one
+    guarded way this repo writes to micro.blog."""
+    round_dir = str(Path(__file__).resolve().with_name("round"))
+    if round_dir not in sys.path:
+        sys.path.insert(0, round_dir)
+    from micropub import Micropub
 
-    Micropub ``replace: {content: [body]}`` semantics: the server is
-    expected to leave every other property (title, categories, published,
-    photo, etc.) alone. We verify this once during integration via
-    ``scripts/microblog_update_dryrun.py`` against a throwaway post before
-    relying on it for live posts.
+    return Micropub()
+
+
+def update_post_content(
+    post_url: str,
+    new_content_md: str,
+    *,
+    categories: list[str],
+    client: Any = None,
+) -> None:
+    """Replace one post's body on micro.blog. Returns on success; raises on
+    a transport or HTTP error, or when the blog round's writes are off or
+    paused.
+
+    ``categories`` is required and must be the post's live categories, read
+    just before this call (``_categories(source_for_url(url))``). micro.blog
+    empties a post's categories on a content-only replace (31 posts lost
+    theirs that way between 10-22 and 10-28), so this never sends one: the
+    write goes through the round's ``Micropub.replace_content``, which sends
+    the categories with the body, names the blog, and checks
+    ``guards.check_running``. ``client`` is that client, for tests.
     """
-    token = _api_key()
-    if not token:
-        raise RuntimeError("MICROBLOG_API_KEY is required (no fallback)")
-    payload = {
-        "action": "update",
-        "url": post_url,
-        "replace": {"content": [new_content_md]},
-    }
-    resp = requests.post(
-        micropub_url(),
-        json=payload,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": _UA,
-        },
-        timeout=_TIMEOUT,
-    )
-    if resp.status_code >= 400:
-        body_snippet = (resp.text or "")[:300]
-        raise RuntimeError(
-            f"micro.blog Micropub update failed for {post_url!r}: "
-            f"HTTP {resp.status_code} — {body_snippet}"
-        )
-    logger.info("microblog: updated content for %s (HTTP %d)", post_url, resp.status_code)
+    if not isinstance(categories, list):
+        raise TypeError("categories must be the post's live category list")
+    if client is None:
+        client = _round_micropub()
+    client.replace_content(post_url, new_content_md, list(categories))
+    logger.info("microblog: updated content for %s", post_url)
 
 
 # --- alt-text fill back to micro.blog (the source of truth) ---
@@ -340,6 +342,7 @@ def fill_missing_alts(
     *,
     vision_call: Any = None,
     write_back: bool = True,
+    client: Any = None,
 ) -> list[dict[str, Any]]:
     """For each post in ``posts``: find every ``<img>`` / ``![]()`` with
     an empty alt, ask vision for one, splice it into the post's
@@ -356,7 +359,7 @@ def fill_missing_alts(
     stub in tests. ``write_back=False`` is used by tests + a possible
     future "preview only" mode.
     """
-    from .. import alt_text  # local import to keep the module decoupled
+    import alt_text  # local import to keep the module decoupled
 
     if vision_call is None:
         vision_call = alt_text.generate_alt
@@ -412,7 +415,11 @@ def fill_missing_alts(
             continue
         if write_back:
             try:
-                update_post_content(url, new_md)
+                # The live categories go with the body, read now: the
+                # ones in ``post`` may be older than the post.
+                update_post_content(
+                    url, new_md, categories=_categories(source_for_url(url)), client=client
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "microblog: write-back failed for %s — %d alt(s) "
