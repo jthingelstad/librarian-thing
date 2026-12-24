@@ -3,6 +3,8 @@ request, a dry round over a small library, and the write path behind its
 switch. micro.blog is a fake HTTP session under the real Micropub client,
 so the gate that refuses writes is the one the round uses; no network."""
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -747,6 +749,107 @@ class WriteTests(Library):
         said = self.work.write(proposals)
         self.assertEqual(self.session.posted, [])
         self.assertIn("file it first", said["left"][0])
+
+
+class FailureAfterWriteTests(Library):
+    """A write that reached micro.blog keeps its event and filing rows,
+    whatever fails after it: without them the day's cap undercounts and a
+    later round adopts the round's own write as Jamie's."""
+
+    def setUp(self):
+        super().setUp()
+        on = mock.patch.object(guards, "WRITES_ON", True)
+        on.start()
+        self.addCleanup(on.stop)
+        self.work = blog_round.Round(
+            self.conn,
+            micropub=self.micropub,
+            labeller=self.labeller,
+            alt_writer=self.alt_writer,
+            today=TODAY,
+        )
+
+    PROPOSALS = {
+        "categories": [
+            {
+                "source_id": source_id,
+                "url": url,
+                "live": live,
+                "picks": ["Coffee"],
+                "new_trip": "",
+                "check": False,
+                "problem": None,
+            }
+            for source_id, url, live in (("blog-200", COFFEE, []), ("blog-100", LAKE, ["Family"]))
+        ]
+    }
+
+    def _fail_reads_after(self, count: int):
+        """micro.blog answers ``count`` reads, then 503 to every later one."""
+        real_get, seen = self.session.get, []
+
+        def get(url, params=None, headers=None, timeout=None):
+            seen.append(params["url"])
+            if len(seen) > count:
+                return FakeResponse(503)
+            return real_get(url, params=params, headers=headers, timeout=timeout)
+
+        self.session.get = get
+
+    def test_a_failed_read_back_still_records_the_write(self):
+        self._fail_reads_after(1)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            said = self.work.write({"categories": self.PROPOSALS["categories"][:1]})
+        self.assertEqual(self.session.posts[COFFEE]["categories"], ["Coffee"])
+        self.assertEqual(said["left"], ["blog-200: the read-back differs"])
+        self.assertIn("the read-back failed", err.getvalue())
+        filings = {row["source_id"]: row for row in self.work.made.filings}
+        self.assertEqual(json.loads(filings["blog-200"]["categories"]), ["Coffee"])
+        self.assertEqual(
+            [(row["target"], row["result"]) for row in self.work.made.events],
+            [("blog-200", "mismatch")],
+        )
+
+    def _main(self, saved: list):
+        proposals = Path(self._tmp.name) / "proposals.json"
+        proposals.write_text(json.dumps(self.PROPOSALS), encoding="utf-8")
+
+        @contextlib.contextmanager
+        def library_conn():
+            yield self.conn
+
+        with (
+            mock.patch.object(blog_round, "load_dotenv"),
+            mock.patch.object(blog_round, "Micropub", return_value=self.micropub),
+            mock.patch.object(blog_round, "_labeller", return_value=self.labeller),
+            mock.patch.object(blog_round.library, "_library", library_conn),
+            mock.patch.object(blog_round, "OUT_DIR", Path(self._tmp.name) / "out"),
+            mock.patch.object(blog_round, "_save", lambda made, sync: saved.append((made, sync))),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return blog_round.main(["--write", str(proposals), "--no-sync"])
+
+    def test_a_failure_later_in_the_round_still_saves_what_was_written(self):
+        # The first post is read, written and read back; micro.blog then
+        # fails the second post's first read, which stops the round.
+        self._fail_reads_after(2)
+        saved: list = []
+        self.assertEqual(self._main(saved), 1)
+        self.assertEqual(self.session.posts[COFFEE]["categories"], ["Coffee"])
+        self.assertEqual(len(saved), 1)
+        made, sync = saved[0]
+        self.assertFalse(sync)
+        self.assertEqual(
+            [(row["target"], row["result"]) for row in made.events], [("blog-200", "ok")]
+        )
+        self.assertEqual([row["source_id"] for row in made.filings], ["blog-200"])
+
+    def test_a_clean_round_saves_once(self):
+        saved: list = []
+        self.assertEqual(self._main(saved), 0)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(len(saved[0][0].events), 2)
 
 
 class LabellerTests(Library):

@@ -583,7 +583,7 @@ class Round:
             said["left"].append(f"{source_id}: {problem or 'already Featured'}")
             return 0
         self.micropub.replace_categories(url, target)
-        back = self.micropub.source(url, uid(source_id))
+        back = self._read_back(url, source_id)
         ok = back is not None and guards.same_set(back["categories"], target)
         self._filing(source_id, post, categories=back["categories"] if back else target)
         self._event("featured", source_id, live["categories"], target, dry=False, ok=ok)
@@ -640,7 +640,7 @@ class Round:
             said["left"].append(f"{source_id}: {problem or 'nothing to add'}")
             return 0
         self.micropub.replace_categories(proposal["url"], target)
-        back = self.micropub.source(proposal["url"], uid(source_id))
+        back = self._read_back(proposal["url"], source_id)
         ok = back is not None and guards.same_set(back["categories"], target)
         if new and ok and guards.slug(new["name"]) not in self.catalog.names:
             self.made.categories.append(
@@ -682,7 +682,7 @@ class Round:
             said["left"].append(f"{source_id}: {problem}")
             return 0
         self.micropub.replace_categories(lost["url"], target)
-        back = self.micropub.source(lost["url"], uid(source_id))
+        back = self._read_back(lost["url"], source_id)
         ok = back is not None and guards.same_set(back["categories"], target)
         self._event("categories", source_id, [], target, dry=False, ok=ok)
         said["written" if ok else "left"].append(
@@ -708,7 +708,7 @@ class Round:
             said["left"].append(f"{source_id} {src}: {why}")
             return 0
         self.micropub.replace_content(proposal["url"], edited, live["categories"])
-        back = self.micropub.source(proposal["url"], uid(source_id))
+        back = self._read_back(proposal["url"], source_id)
         ok = (
             back is not None
             and back["content"] == edited
@@ -728,6 +728,16 @@ class Round:
             f"{source_id} {src}: alt filled" if ok else f"{source_id} {src}: the read-back differs"
         )
         return 1
+
+    def _read_back(self, url: str, source_id: str) -> dict[str, Any] | None:
+        """The post as micro.blog shows it after a write. The write has been
+        made, so a read that fails is "no answer" rather than an error: the
+        filing and the event are still recorded, as not ok."""
+        try:
+            return self.micropub.source(url, uid(source_id))
+        except MicropubError as exc:
+            print(f"{source_id}: written, but the read-back failed: {exc}", file=sys.stderr)
+            return None
 
     def _adopt(self, source_id: str, live: list[str], post: sqlite3.Row) -> None:
         self._filing(source_id, post, categories=live, jamie_set=True)
@@ -963,50 +973,57 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(REPO / ".env")
     today = datetime.now(library.CENTRAL).date()
     sync = not args.no_sync
+    # Set as soon as the round exists, so what it made before a failure is
+    # still saved: a live write whose event row is lost is not counted
+    # toward the day's cap, and its post is later adopted as Jamie's.
+    work: Round | None = None
     try:
-        guards.check_running(writing=bool(args.write))
-        if sync and library.cmd_download():
-            return 1
-        micropub = Micropub()
-        with library._library() as conn:
-            if args.write:
-                proposals = json.loads(args.write.read_text(encoding="utf-8"))
-                work = Round(
-                    conn,
-                    micropub=micropub,
-                    labeller=_labeller(conn),
-                    alt_writer=_alt_writer,
-                    today=today,
-                )
-                said = work.write(proposals)
-                out = OUT_DIR / f"{today}-written.json"
-                out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_text(
-                    json.dumps(said, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-                )
-                print(json.dumps(said, indent=2, ensure_ascii=False))
-            else:
-                os.environ["WORKSHOP_ALT_VISION_CAP"] = str(args.alt)
-                alt_text.begin_run(purpose="general")
-                work, result = run_round(
-                    conn,
-                    micropub=micropub,
-                    labeller=_labeller(conn),
-                    alt_writer=_alt_writer,
-                    today=today,
-                    recheck=args.recheck,
-                    posts=[p.strip() for p in args.posts.split(",") if p.strip()],
-                    alt_limit=args.alt,
-                )
-                OUT_DIR.mkdir(parents=True, exist_ok=True)
-                (OUT_DIR / f"{today}.json").write_text(
-                    json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-                )
-                text = report(today.isoformat(), result)
-                (OUT_DIR / f"{today}.md").write_text(text, encoding="utf-8")
-                print(text)
-                print(f"proposals: {OUT_DIR / f'{today}.json'}")
-        _save(work.made, sync=sync)
+        try:
+            guards.check_running(writing=bool(args.write))
+            if sync and library.cmd_download():
+                return 1
+            micropub = Micropub()
+            with library._library() as conn:
+                if args.write:
+                    proposals = json.loads(args.write.read_text(encoding="utf-8"))
+                    work = Round(
+                        conn,
+                        micropub=micropub,
+                        labeller=_labeller(conn),
+                        alt_writer=_alt_writer,
+                        today=today,
+                    )
+                    said = work.write(proposals)
+                    out = OUT_DIR / f"{today}-written.json"
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(
+                        json.dumps(said, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                    )
+                    print(json.dumps(said, indent=2, ensure_ascii=False))
+                else:
+                    os.environ["WORKSHOP_ALT_VISION_CAP"] = str(args.alt)
+                    alt_text.begin_run(purpose="general")
+                    work, result = run_round(
+                        conn,
+                        micropub=micropub,
+                        labeller=_labeller(conn),
+                        alt_writer=_alt_writer,
+                        today=today,
+                        recheck=args.recheck,
+                        posts=[p.strip() for p in args.posts.split(",") if p.strip()],
+                        alt_limit=args.alt,
+                    )
+                    OUT_DIR.mkdir(parents=True, exist_ok=True)
+                    (OUT_DIR / f"{today}.json").write_text(
+                        json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                    )
+                    text = report(today.isoformat(), result)
+                    (OUT_DIR / f"{today}.md").write_text(text, encoding="utf-8")
+                    print(text)
+                    print(f"proposals: {OUT_DIR / f'{today}.json'}")
+        finally:
+            if work is not None:
+                _save(work.made, sync=sync)
     except guards.RoundStop as exc:
         print(f"blog round: {exc}", file=sys.stderr)
         return 2
