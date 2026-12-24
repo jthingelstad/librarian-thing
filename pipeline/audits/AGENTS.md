@@ -24,7 +24,7 @@ These take an audit's output and apply fixes to `data/issues/{N}/archive.md`. **
 - `fix_link_list_anchors.py` — retired to `pipeline/one-shot/` after its one run (279 link-list titles across 68 issues, 2026-09). It scans every issue, so a newer bullet of the same shape would have its link text rewritten; do not run it again. Its entry is in that directory's README.
 - `journal_permalink_map.py` + `repair_journal_permalinks.py` — the dead Journal permalinks micro.blog renamed or merged (2026-10-01). The map comes from the corpus's `date_text` Journal matches and is confirmed with GETs only; the repair rewrites exact `](old)` targets in `data/issues/N` AND the weekly site's render copy (sibling path), never front matter or `audio_*`. 432 links across 89 issues at first run. The corpus gate holds `journal_copy_stats.unmatched` at or under 33 so the repair can't quietly come undone.
 - `apply_audit_fixes.py` — apply LLM-suggested fixes from `tmp/llm-audit.json`. Operator chooses which suggestions to apply.
-- `migrate_images_to_s3.py` — move restored photos from `cdn.uploads.micro.blog` (hot-linked) to `files.thingelstad.com/weekly-thing/<N>/journal/`. Deferred today; not yet run on the ~550 restored photos.
+- `migrate_images_to_s3.py` — **do not run it.** This guide used to queue it for moving the ~550 restored photos off `cdn.uploads.micro.blog`. It does not do that (it moves MailChimp `gallery.mailchimp.com` images to `files.thingelstad.com/weekly-thing/<N>/cover.jpg`), and it must not be adapted to: it uploads to S3 and rewrites image URLs unless `--dry-run` is passed, it knows nothing of `media-descriptions.json`, and it reads `apps/site/archive`, which left this repo. The Librarian's photo descriptions and its blog-photo ties are keyed by image URL, so a moved URL orphans both. Any move of image URLs needs the sidecar copied to the new URLs first, on Jamie's line.
 
 ## Output convention
 
@@ -62,7 +62,7 @@ Open cleanup work is tracked in GitHub issues with labels:
 - **199 micro.blog posts 404** — sent to micro.blog as an issue. Hold restoration until they respond.
 - **#319 missing S3 folder** — 47 images never uploaded. Deferred.
 - **Buttondown-era microposts (13 cases, 72 photos)** — may be intentional text-only "read full post" pointers vs. actually missing. Needs editorial judgment.
-- **S3 migration of ~550 restored photos** — currently hot-linked to `cdn.uploads.micro.blog`; needs `migrate_images_to_s3.py`.
+- **~550 restored photos are hot-linked to `cdn.uploads.micro.blog`** — not queued. `migrate_images_to_s3.py` must not be run (above): photo descriptions are keyed by image URL.
 - **LLM audit 165 high-severity findings** — the tier worth reviewing manually.
 
 ## Conventions

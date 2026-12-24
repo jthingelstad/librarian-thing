@@ -47,10 +47,10 @@ alarm and incident follow-ups are explicit starts.
    golden`. It discovers the deployed stack outputs and resolves its separate
    generated harness credential only inside `asm-exec`; never source or read a
    local dotenv retrieval secret for this check.
-5. Probe the public surface read-only:
-   `https://librarian.thingelstad.com/.well-known/oauth-authorization-server`
-   returns metadata, and an unauthenticated POST to `/mcp` returns 401 with a
-   `WWW-Authenticate` header.
+5. Probe the public surface read-only: the Librarian's own MCP retired on
+   2026-12-06, so a POST to `https://librarian.thingelstad.com/mcp` returns
+   410 with a JSON-RPC error naming `https://mcp.thingelstad.com/mcp`, never
+   a redirect. The MCP's own health belongs to its repo, `mcp.thingelstad.com`.
 6. DynamoDB reads stay targeted. Casual table scans are not allowed; read
    specific `quota#`/`rate#` rows only when investigating a concrete symptom.
 7. Keep Bedrock spend in view: embed, rerank, and the three chat models. A

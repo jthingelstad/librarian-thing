@@ -18,7 +18,8 @@ copy of the archive), the corpus builds, and the API that serves them.
 | wt-builder | Authors and publishes each issue; its send nudges the library round |
 | weekly.thingelstad.com | Public newsletter site and archive render surface |
 | thingy.thingelstad.com | Query surface backed by the Librarian API |
-| librarian.thingelstad.com | The API's public domain: chat/auth endpoints, OAuth 2.1, and the MCP server at `/mcp` |
+| librarian.thingelstad.com | The API's public domain: the chat and auth endpoints. Its own MCP at `/mcp` retired 2026-12-06 and answers 410 |
+| mcp.thingelstad.com | The thingelstad.com MCP (its own repo), which calls the Librarian's tools over `/tools/v1` |
 
 ## What's here
 

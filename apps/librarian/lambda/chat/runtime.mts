@@ -1492,8 +1492,8 @@ export async function handleStreamRequest(
     // rerank pipeline /chat uses, exposed as a passages-only JSON response
     // (no model call). Auth via LIBRARIAN_RETRIEVE_SECRET, not a per-user
     // token: the callers are services - WT Builder (Echoes, the link wand,
-    // the archive-leg verify), AT Builder (hooks, prospecting), and the
-    // golden retrieval harness.
+    // the archive-leg verify) and the golden retrieval harness. AT Builder
+    // was one until it retired on 2026-10-11.
     const body = parseBody(event);
     const secretState = retrieveSecretOk(body);
     if (secretState === null) {
@@ -1539,7 +1539,7 @@ export async function handleStreamRequest(
     // Optional scope, default weekly_thing, so a caller that sends none keeps
     // WT-only passages. WT Builder's Echoes sends 'all' (4.11).
     filters.scope = normalizeScope(body.scope ?? filters.scope);
-    // Who is asking (wt-builder, at-builder, golden...), for the log only.
+    // Who is asking (wt-builder, golden...), for the log only.
     const caller = typeof body.caller === 'string' ? body.caller.slice(0, 40) : '';
     try {
       const passages = await retrieve(query, limit, filters);
