@@ -48,6 +48,34 @@ class RepairUrlTests(unittest.TestCase):
         self.assertEqual(web_domain("http://carcassonne:///f/19be897d13137244"), "")
         self.assertEqual(web_domain("https://https//www.thingelstad.com/"), "")
 
+    def test_podcast_show_note_links_know_jamies_sites_by_host(self):
+        notes = (
+            "[Issue](https://weekly.thingelstad.com/archive/350/) "
+            "[Post](https://www.thingelstad.com/2026/01/01/post.html) "
+            "[Cards](https://cards.thingelstad.com/) "
+            "[Episode](https://another.thingelstad.com/3/) "
+            "[Lookalike](https://notthingelstad.com/) "
+            "[Path](https://example.com/thingelstad.com)"
+        )
+        records = core._podcast_show_note_links(
+            {"url": "https://another.thingelstad.com/4/", "number": 4},
+            notes,
+            subject="Four",
+            publish_date="2026-01-01",
+        )
+        self.assertEqual(
+            [(r["domain"], r["link_kind"], r.get("target_source_kind")) for r in records],
+            [
+                ("weekly.thingelstad.com", "internal", "weekly_thing"),
+                ("www.thingelstad.com", "internal", "blog"),
+                ("cards.thingelstad.com", "internal", "site"),
+                ("another.thingelstad.com", "internal", None),
+                # A host that only ends with the same letters is somebody else's.
+                ("notthingelstad.com", "external", None),
+                ("example.com", "external", None),
+            ],
+        )
+
     def test_blog_link_records(self):
         body = (
             "[Things 4 Good](https://https://www.thingelstad.com/candles/) and "

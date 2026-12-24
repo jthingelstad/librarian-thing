@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from librarian_core import corpus as core
-from librarian_core.links import link_label_text, markdown_links
+from librarian_core.links import count_words, link_label_text, markdown_links
 
 L7 = """Intro paragraph with a [![Banff](https://cdn.example/banff.jpg)](https://t.example/banff).
 
@@ -176,6 +176,19 @@ class IssueAndBlogLinkRecordTests(unittest.TestCase):
         post = corpus["posts"][0]
         self.assertEqual([(link["text"], link["url"]) for link in post["links"]], EXPECTED)
         self.assertEqual(sorted(item["url"] for item in corpus["media"]), sorted(IMAGES))
+
+
+class CountWordsTests(unittest.TestCase):
+    def test_tags_and_comments_are_not_words(self):
+        self.assertEqual(count_words("One <b>two</b> three."), 3)
+        self.assertEqual(count_words("One <!-- hidden words --> two."), 2)
+
+    def test_a_comment_goes_whole(self):
+        # Across lines, and past a ">" inside it: the words after that ">"
+        # used to be counted.
+        self.assertEqual(count_words("One <!-- a > b, still hidden --> two."), 2)
+        self.assertEqual(count_words("One <!-- line\n<p>still</p> hidden\n--> two."), 2)
+        self.assertEqual(count_words("One <!-- odd end --!> two."), 2)
 
 
 if __name__ == "__main__":
