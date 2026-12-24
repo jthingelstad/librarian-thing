@@ -4,6 +4,7 @@
 // the eval Lambda can't host this: no CORPUS_BUCKET, 1024MB) or at most
 // once inline on a cold miss. The row is furniture, not truth: losing it
 // just means one regeneration.
+import { welcomeRowKey } from './profile-deletion.mjs';
 import { GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { dynamodb } from './aws-clients.mjs';
 import { logEvent } from './logging.mjs';
@@ -41,7 +42,7 @@ export async function readReaderWelcomeSet(subscriberHash: string): Promise<Welc
     const response = await dynamodb.send(
       new GetItemCommand({
         TableName: tableName,
-        Key: { pk: { S: `welcome#${subscriberHash}` }, sk: { S: 'welcome' } }
+        Key: welcomeRowKey(subscriberHash)
       })
     );
     if (!response.Item) return null;
@@ -66,8 +67,7 @@ async function writeReaderWelcomeSet(subscriberHash: string, set: WelcomeSet) {
     new PutItemCommand({
       TableName: tableName,
       Item: {
-        pk: { S: `welcome#${subscriberHash}` },
-        sk: { S: 'welcome' },
+        ...welcomeRowKey(subscriberHash),
         greeting_lines: { S: JSON.stringify(set.greeting_lines) },
         suggestions: { S: JSON.stringify(set.suggestions) },
         day: { S: set.day },

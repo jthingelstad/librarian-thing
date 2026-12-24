@@ -1,3 +1,4 @@
+import { tokenEntitlements } from '../shared/chat-context.mjs';
 import { DeleteItemCommand, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { dynamodb, agentModel, fastModel } from '../shared/aws-clients.mjs';
 import { buildInfo } from '../shared/build-info.mjs';
@@ -237,18 +238,8 @@ async function authSuccessResponse(
   return withSessionCookie(jsonResponse(200, payload, event), token, expiresAt);
 }
 
-export function entitlementsForSessionPayload(payload: JsonRecord, nowSeconds = Math.floor(Date.now() / 1000)) {
-  const entitlementsFresh = Number(payload?.entitlements_verified_until || 0) > nowSeconds;
-  const entitlements = new Set<string>(
-    entitlementsFresh && Array.isArray(payload.entitlements) ? payload.entitlements.map(String) : ['reader']
-  );
-  if (isOwnerSubscriberHash(payload?.sub)) {
-    entitlements.add('owner');
-    entitlements.add('supporting_member');
-    entitlements.add('trusted_circle');
-  }
-  if (!entitlements.size) entitlements.add('reader');
-  return Array.from(entitlements);
+export function entitlementsForSessionPayload(payload: JsonRecord, nowSeconds?: number) {
+  return tokenEntitlements(payload, nowSeconds);
 }
 
 // Also serves the cookie-era 'session' action (asSession): same verify,

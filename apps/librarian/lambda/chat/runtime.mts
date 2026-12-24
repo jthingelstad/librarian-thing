@@ -1072,6 +1072,8 @@ interface GuestChatContext {
     extra?: JsonRecord,
     logFields?: JsonRecord
   ) => void;
+  // Names the guest whose question is counted and unanswered; null once answered.
+  owe: (guestId: string | null) => void;
 }
 
 // Guest lane (Jamie's product call, 2026-09-01): a visitor can ask a few
@@ -1187,7 +1189,7 @@ async function handleGuestWelcome({
   await writeSse(stream, 'done', { request_id: requestId, guest: true });
 }
 
-async function handleGuestChat({ event, body, stream, requestId, start, rejectStream }: GuestChatContext) {
+async function handleGuestChat({ event, body, stream, requestId, start, rejectStream, owe }: GuestChatContext) {
   if (String(process.env.THINGY_GUEST_CHAT || 'on').toLowerCase() === 'off') {
     await rejectStream(
       401,
@@ -1262,6 +1264,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     );
     return;
   }
+  owe(guestId);
   const guestRemaining = Math.max(0, perVisitor.max - perVisitor.count);
   const scope = normalizeScope(body.scope);
   let history = sanitizeHistory(body.history);
@@ -1305,6 +1308,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
   await writeSse(stream, 'status', { message: 'Reading your question...' });
   const preflight = await evaluatePromptPreflight(question, scope, history, { readerContext, mode: 'thingy' });
   if (preflight.action === 'direct') {
+    owe(null);
     preflight.direct_answer = sanitizeAnswerProse(preflight.direct_answer);
     await writeSse(stream, 'answer_delta', { delta: preflight.direct_answer });
     await writeSse(stream, 'citations', { citations: [] });
@@ -1365,6 +1369,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     clearTimeout(deadlineTimer);
   }
   // No result means the deadline ended a model call under way.
+  owe(null);
   if (deadlineExceeded || !result) return;
   await writeSse(stream, 'citations', { citations: result.citations });
   await writeSse(stream, 'done', {
@@ -1382,6 +1387,21 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     guest_remaining: guestRemaining,
     duration_ms: Math.round(performance.now() - start)
   });
+}
+
+// A reader can delete their profile while an answer is still being written;
+// saving that answer would bring the conversation back.
+async function stillHasProfile(payload: Claims) {
+  try {
+    return await sessionAllowedForThingyProfile(payload);
+  } catch (error) {
+    logEvent('warning', 'profile_recheck_failed', { error_type: errorName(error) });
+    return true;
+  }
+}
+
+async function recordTurnIf(kept: boolean, turn: Parameters<typeof recordUserConversationTurn>[0]) {
+  return kept ? await recordUserConversationTurn(turn) : null;
 }
 
 export async function handleStreamRequest(
@@ -1420,6 +1440,8 @@ export async function handleStreamRequest(
     return;
   }
   let subscriberHash = '';
+  // Whose question was counted against today's limit and is still unanswered.
+  let owedQuestion: { surface: string; identity: string } | null = null;
   logEvent('info', 'request_started', { ...summary, ...forwardingShape(event) });
 
   if (method === 'OPTIONS') {
@@ -1705,7 +1727,17 @@ export async function handleStreamRequest(
       // serves the daily corpus-grounded guest suggestions (the client
       // keeps its own static guest greeting text).
       if (path.endsWith('/chat')) {
-        await handleGuestChat({ event, body, stream, requestId, start, rejectStream });
+        await handleGuestChat({
+          event,
+          body,
+          stream,
+          requestId,
+          start,
+          rejectStream,
+          owe: (identity) => {
+            owedQuestion = identity ? { surface: 'guest', identity } : null;
+          }
+        });
         return;
       }
       if (path.endsWith('/welcome')) {
@@ -1862,10 +1894,7 @@ export async function handleStreamRequest(
     // Daily per-user budget pool (independent from the MCP pool). Rate
     // limits smooth bursts; this caps what any one reader can spend.
     if (!isOwnerSubscriberHash(subscriberHash)) {
-      const chatMax = quotaMaxForEntitlements(
-        chatDailyQuota(),
-        Array.isArray(payload.entitlements) ? (payload.entitlements as string[]) : []
-      );
+      const chatMax = quotaMaxForEntitlements(chatDailyQuota(), modeAccess.entitlements);
       const quota = await consumeDailyQuota('chat', subscriberHash, chatMax);
       if (!quota.allowed) {
         await rejectStream(
@@ -1875,6 +1904,7 @@ export async function handleStreamRequest(
         );
         return;
       }
+      if (quota.count > 0) owedQuestion = { surface: 'chat', identity: subscriberHash };
     }
     if (effectiveUserProfile.preferred_name) {
       await recordUserPreferredName(subscriberHash, effectiveUserProfile.preferred_name);
@@ -1909,7 +1939,9 @@ export async function handleStreamRequest(
       const citations: Citation[] = [];
       await writeSse(stream, 'answer_delta', { delta: preflight.direct_answer });
       await writeSse(stream, 'citations', { citations });
-      const conversation = await recordUserConversationTurn({
+      owedQuestion = null;
+      const kept = await stillHasProfile(payload);
+      const conversation = await recordTurnIf(kept, {
         dynamodb,
         tableName: process.env.TABLE_NAME,
         subscriberHash,
@@ -1945,9 +1977,11 @@ export async function handleStreamRequest(
       });
       // Guarded/direct turns still update memory — the question text was
       // recorded above, so let the user-memory row reflect that turn too.
-      await updateUserMemoryAfterTurn(subscriberHash, effectiveUserProfile.preferred_name);
-      await recordDailyUsage('chat', subscriberHash, preflightReceipt(preflight, start).total_tokens);
-      await refreshWelcomeSetAfterTurn(subscriberHash);
+      if (kept) {
+        await updateUserMemoryAfterTurn(subscriberHash, effectiveUserProfile.preferred_name);
+        await recordDailyUsage('chat', subscriberHash, preflightReceipt(preflight, start).total_tokens);
+        await refreshWelcomeSetAfterTurn(subscriberHash);
+      }
       logEvent('info', 'chat_completed', {
         subscriber_hash: subscriberHash,
         request_id: requestId,
@@ -2003,10 +2037,7 @@ export async function handleStreamRequest(
     }, deadlineMs);
     // Supporters and the owner ride the premium model - same perk shape
     // as quota doubling: entitlement-routed, no mode machinery involved.
-    const chatModel = chatModelForReader(
-      subscriberHash,
-      Array.isArray(payload.entitlements) ? (payload.entitlements as string[]) : []
-    ).id;
+    const chatModel = chatModelForReader(subscriberHash, modeAccess.entitlements).id;
     let result;
     try {
       // A deadline that lands during a model call makes that call throw
@@ -2031,9 +2062,10 @@ export async function handleStreamRequest(
       clearTimeout(deadlineTimer);
     }
     if (deadlineExceeded || !result) {
+      owedQuestion = null;
       outcomeStatus = 504;
       outcomeReason = 'deadline_exceeded';
-      await recordUserConversationTurn({
+      await recordTurnIf(await stillHasProfile(payload), {
         dynamodb,
         tableName: process.env.TABLE_NAME,
         subscriberHash,
@@ -2059,7 +2091,9 @@ export async function handleStreamRequest(
     }
     const answer = result.answer;
     const citations = result.citations;
-    const conversation = await recordUserConversationTurn({
+    owedQuestion = null;
+    const kept = await stillHasProfile(payload);
+    const conversation = await recordTurnIf(kept, {
       dynamodb,
       tableName: process.env.TABLE_NAME,
       subscriberHash,
@@ -2087,9 +2121,11 @@ export async function handleStreamRequest(
     // Update per-user memory after the answer ships. If the sid has
     // rotated since the prior turn, this also triggers a Bedrock-
     // synthesized summary of the previous session.
-    await updateUserMemoryAfterTurn(subscriberHash, effectiveUserProfile.preferred_name);
-    await recordDailyUsage('chat', subscriberHash, turnReceipt(result).total_tokens);
-    await refreshWelcomeSetAfterTurn(subscriberHash);
+    if (kept) {
+      await updateUserMemoryAfterTurn(subscriberHash, effectiveUserProfile.preferred_name);
+      await recordDailyUsage('chat', subscriberHash, turnReceipt(result).total_tokens);
+      await refreshWelcomeSetAfterTurn(subscriberHash);
+    }
     logEvent('info', 'chat_completed', {
       subscriber_hash: subscriberHash,
       request_id: requestId,
@@ -2126,6 +2162,10 @@ export async function handleStreamRequest(
         subscriber_hash: subscriberHash
       })
     );
+    // Our failure, so it does not use up one of the day's questions. The
+    // hourly limit and the guests' shared pool still count it.
+    const owed = owedQuestion as { surface: string; identity: string } | null;
+    if (owed) await refundDailyQuota(owed.surface, owed.identity);
     await writeSse(stream, 'error', {
       error: "Thingy couldn't put an answer together just now. Ask again.",
       request_id: requestId

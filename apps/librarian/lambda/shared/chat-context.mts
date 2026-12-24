@@ -170,9 +170,16 @@ export function readerContextPrompt(clientContext: unknown, userProfile: unknown
   return lines.length ? lines.join('\n') : 'No reader-local context supplied.';
 }
 
-export function tokenEntitlements(payload: Record<string, unknown> | null | undefined) {
+// What a session token is good for now. A supporting membership holds until
+// entitlements_verified_until (nine days from the last look at Buttondown),
+// not for the session's whole 30 days; after that it reads as a reader's.
+export function tokenEntitlements(
+  payload: Record<string, unknown> | null | undefined,
+  nowSeconds = Math.floor(Date.now() / 1000)
+) {
+  const verified = Number(payload?.entitlements_verified_until || 0) > nowSeconds;
   const entitlements = new Set<string>(
-    Array.isArray(payload?.entitlements)
+    verified && Array.isArray(payload?.entitlements)
       ? payload.entitlements.filter((value): value is string => typeof value === 'string')
       : ['reader']
   );
