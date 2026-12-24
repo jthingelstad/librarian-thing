@@ -25,6 +25,7 @@ import {
 } from '../shared/magic-login.mjs';
 import type { MagicRedeemResult, Subscriber } from '../shared/magic-login.mjs';
 import { checkRateLimit } from '../shared/rate-limit.mjs';
+import { signinNetworkAllowed } from '../shared/signin-limits.mjs';
 import { checkTurnstile, turnstileModes, turnstileSiteForSource, turnstileTokenFrom } from '../shared/turnstile.mjs';
 import type { TurnstileSurface } from '../shared/turnstile.mjs';
 import {
@@ -682,6 +683,10 @@ async function handleMemory(event: LibrarianHttpEvent, body: JsonRecord, start: 
   return jsonResponse(400, { error: 'Unsupported memory action.' }, event);
 }
 
+function signinMailLimited(event: LibrarianHttpEvent) {
+  return jsonResponse(429, { error: 'Too many sign-in emails for now. Please try again in an hour.' }, event);
+}
+
 async function sendLoginMagicLink({
   email,
   subscriber,
@@ -699,7 +704,7 @@ async function sendLoginMagicLink({
 }) {
   const result = await sendLoginCodeEmail({ email, subscriber, source, event, start, returnPath });
   if (result.status === 'rate_limited') {
-    return jsonResponse(429, { error: 'Too many sign-in emails. Please wait a bit and try again.' }, event);
+    return signinMailLimited(event);
   }
   return jsonResponse(
     200,
@@ -758,7 +763,11 @@ async function verifyMagicCode(event: LibrarianHttpEvent, body: JsonRecord, star
   if (!email || !code) return rejected;
   const result = await verifyPendingCode(email, code, event);
   if (result.status === 'rate_limited') {
-    return jsonResponse(429, { error: 'Too many code attempts. Please wait a bit and try again.' }, event);
+    return jsonResponse(
+      429,
+      { error: 'Too many wrong codes today. Use the link in the email, or try again tomorrow.' },
+      event
+    );
   }
   if (result.status === 'code_invalid') return rejected;
   return magicRedeemResponse(result, event, start);
@@ -815,8 +824,12 @@ async function authHandler(event: LibrarianHttpEvent) {
   const attribution = sanitizeAttribution(body.attribution);
   const hashedEmail = email ? emailHash(email) : undefined;
 
+  // Signing in (Thingy's `check` and the code) has the one sign-in standard's
+  // limits instead (shared/signin-limits.mts), so this cap never stops a
+  // sign-in the standard would allow.
+  const signingIn = action === 'verify_code' || (action === 'check' && source === 'thingy');
   const authLimit = Number(process.env.AUTH_RATE_LIMIT_MAX || AUTH_RATE_LIMIT_MAX);
-  if (!(await checkRateLimit(`auth#${clientIdentityHash(event)}`, authLimit))) {
+  if (!signingIn && !(await checkRateLimit(`auth#${clientIdentityHash(event)}`, authLimit))) {
     logEvent('warning', 'auth_rate_limited', { email_hash: hashedEmail });
     return jsonResponse(429, { error: 'Too many access attempts. Please try again later.' }, event);
   }
@@ -889,7 +902,8 @@ async function authHandler(event: LibrarianHttpEvent) {
 
   // Every action below can send mail to the typed address, so a person must
   // have asked (shared/turnstile.mts). The mode is the site's: the weekly
-  // website's forms enforce (2026-10-20); Thingy's sign-in observes.
+  // website's forms enforce (2026-10-20) and so does Thingy's sign-in
+  // (2026-12-24).
   const turnstile = await checkTurnstile({
     token: turnstileTokenFrom(body),
     event,
@@ -1121,6 +1135,11 @@ async function authHandler(event: LibrarianHttpEvent) {
         event
       );
     }
+  }
+
+  if (source === 'thingy' && !(await signinNetworkAllowed(event))) {
+    logEvent('warning', 'auth_magic_link_rate_limited', { email_hash: hashedEmail, limit: 'network' });
+    return signinMailLimited(event);
   }
 
   let subscriber;

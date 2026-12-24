@@ -91,7 +91,7 @@ Local `.env` values used by upload/build scripts:
 - `BEDROCK_RERANK_MODEL` (optional; defaults to `cohere.rerank-v3-5:0`)
 - `BEDROCK_RERANK_REGION` (optional; defaults to `us-west-2`, where the Bedrock Rerank API exposes Cohere Rerank 3.5)
 - `LIBRARIAN_LOG_LEVEL` (optional; defaults to `INFO`)
-- `LIBRARIAN_AUTH_RATE_LIMIT_MAX` (optional; defaults to 30 auth attempts per client identity per hour)
+- `LIBRARIAN_AUTH_RATE_LIMIT_MAX` (optional; defaults to 30 auth requests per client identity per hour, signing in apart: its limits are in `lambda/shared/signin-limits.mts`)
 - `LIBRARIAN_RETRIEVE_SECRET` for local scripts that call `/retrieve` (`quality-bench.mjs`, `golden-retrieval.mjs`); a copy of the runtime secret's value.
 - `THINGY_MAGIC_LINK_FROM_EMAIL` and `THINGY_MAGIC_LINK_BASE_URL` for login email construction.
 - `LIBRARIAN_USER_MEMORY_TTL_DAYS` (optional; defaults to 365 days.)

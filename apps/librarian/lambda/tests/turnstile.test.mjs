@@ -113,10 +113,10 @@ test('observe mode is the default and lets a missing token through, counted', as
   });
 });
 
-// 2026-10-20: the Weekly Thing website enforces; Thingy sign-in keeps
-// observing until Jamie says otherwise. (The MCP email step, a third site,
+// The Weekly Thing website enforces since 2026-10-20 and Thingy sign-in since
+// 2026-12-24. (The MCP email step, a third site,
 // left with the Librarian's own MCP on 2026-12-06.)
-test('the mode is per site: the weekly site enforces by default, the others observe', async () => {
+test('the mode is per site: the weekly site and Thingy sign-in enforce by default', async () => {
   const SITE_ENV = {
     TURNSTILE_MODE: undefined,
     TURNSTILE_MODE_WEEKLY: undefined,
@@ -125,13 +125,13 @@ test('the mode is per site: the weekly site enforces by default, the others obse
   await withEnv(SITE_ENV, async () => {
     assert.equal(turnstileMode(), 'observe', 'no site: the global default');
     assert.equal(turnstileMode('weekly'), 'enforce');
-    assert.equal(turnstileMode('thingy'), 'observe');
-    assert.deepEqual(turnstileModes(), { weekly: 'enforce', thingy: 'observe' });
+    assert.equal(turnstileMode('thingy'), 'enforce');
+    assert.deepEqual(turnstileModes(), { weekly: 'enforce', thingy: 'enforce' });
   });
   // The stack's parameter turns the weekly site back to observe.
   await withEnv({ ...SITE_ENV, TURNSTILE_MODE_WEEKLY: 'observe' }, async () => {
     assert.equal(turnstileMode('weekly'), 'observe');
-    assert.equal(turnstileMode('thingy'), 'observe');
+    assert.equal(turnstileMode('thingy'), 'enforce');
   });
   // A global setting covers every site that has no override of its own.
   await withEnv({ ...SITE_ENV, TURNSTILE_MODE: 'enforce', TURNSTILE_MODE_THINGY: 'off' }, async () => {
@@ -150,7 +150,7 @@ test('the mode is per site: the weekly site enforces by default, the others obse
   }
 });
 
-test('a missing token is refused on the weekly site and let through on Thingy sign-in', async () => {
+test('a missing token is refused on the weekly site and on Thingy sign-in', async () => {
   const db = fakeDb();
   await withEnv({ ...ENV, TURNSTILE_MODE_WEEKLY: undefined, TURNSTILE_MODE_THINGY: undefined }, async () => {
     const weekly = await checkTurnstile(
@@ -166,9 +166,9 @@ test('a missing token is refused on the weekly site and let through on Thingy si
       { token: '', event, emailHash: 'h1', surface: 'check', site: 'thingy' },
       { db }
     );
-    assert.equal(thingy.mode, 'observe');
+    assert.equal(thingy.mode, 'enforce');
     assert.equal(thingy.result, 'missing');
-    assert.equal(thingy.allowed, true);
+    assert.equal(thingy.allowed, false);
   });
 });
 
@@ -396,7 +396,7 @@ test('a pass made on another host or for another action is a fail that says whic
     );
     assert.equal(b.result, 'fail');
     assert.deepEqual(b.codes, ['action-mismatch']);
-    assert.equal(b.allowed, true, 'Thingy sign-in observes');
+    assert.equal(b.allowed, false, 'Thingy sign-in enforces');
   });
 });
 
@@ -513,15 +513,15 @@ test('the auth door’s /health says each sign-in page’s Turnstile mode', asyn
     },
     async () => {
       const body = await health();
-      assert.deepEqual(body.turnstile_modes, { weekly: 'enforce', thingy: 'observe' });
+      assert.deepEqual(body.turnstile_modes, { weekly: 'enforce', thingy: 'enforce' });
       assert.doesNotMatch(JSON.stringify(body), /0x4AAAA|secret/i, 'no site key or secret rides along');
     }
   );
   await withEnv(
-    { LIBRARIAN_RUNTIME_SECRET_ID: undefined, TURNSTILE_MODE_THINGY: 'enforce' },
+    { LIBRARIAN_RUNTIME_SECRET_ID: undefined, TURNSTILE_MODE_THINGY: 'observe' },
     async () => {
       const body = await health();
-      assert.equal(body.turnstile_modes.thingy, 'enforce');
+      assert.equal(body.turnstile_modes.thingy, 'observe');
       assert.equal(body.turnstile_modes.mcp, undefined);
     }
   );

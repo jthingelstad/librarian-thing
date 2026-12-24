@@ -14,8 +14,8 @@ import {
   magicLinkTtlSeconds,
   magicTokenHash
 } from './magic-link.mjs';
-import { checkRateLimit } from './rate-limit.mjs';
 import { emailHash, normalizeEmail, stableHash } from './session.mjs';
+import { countWrongCode, signinMailLimit, wrongCodesUsedUp } from './signin-limits.mjs';
 import { dynamoNumber, dynamoString } from './user-conversations.mjs';
 import { authProfile, getUserMemory } from './user-memory.mjs';
 
@@ -23,7 +23,6 @@ import { authProfile, getUserMemory } from './user-memory.mjs';
 // from auth/handler.mts when the Librarian's own MCP (retired 2026-12-06)
 // shared it with its OAuth /authorize flow.
 
-const MAGIC_LINK_RATE_LIMIT_MAX = 6;
 export const MAGIC_CODE_MAX_ATTEMPTS = 5;
 
 export type Subscriber = Awaited<ReturnType<typeof fetchSubscriber>>;
@@ -122,9 +121,17 @@ export async function sendLoginCodeEmail({
   returnPath?: string;
 }): Promise<MagicSendResult> {
   const hashedEmail = emailHash(email);
-  const magicLimit = Number(process.env.THINGY_MAGIC_LINK_RATE_LIMIT_MAX || MAGIC_LINK_RATE_LIMIT_MAX);
-  if (!(await checkRateLimit(`auth#magic:${hashedEmail}`, magicLimit))) {
-    logEvent('warning', 'auth_magic_link_rate_limited', { email_hash: hashedEmail });
+  let memory = null;
+  try {
+    memory = await getUserMemory(hashedEmail);
+  } catch (error) {
+    logEvent('warning', 'auth_magic_link_memory_lookup_failed', errorFields(error, { email_hash: hashedEmail }));
+  }
+  // Someone with a memory row has used Thingy before; the ceiling on new
+  // addresses never holds them.
+  const over = await signinMailLimit(email, event, !memory);
+  if (over) {
+    logEvent('warning', 'auth_magic_link_rate_limited', { email_hash: hashedEmail, limit: over });
     return { status: 'rate_limited' };
   }
   const nowSeconds = Math.floor(Date.now() / 1000);
@@ -133,12 +140,6 @@ export async function sendLoginCodeEmail({
   const token = createMagicToken();
   const link = buildMagicLink(token, magicLinkBaseWithReturnPath(returnPath));
   const status = subscriberStatus(subscriber);
-  let memory = null;
-  try {
-    memory = await getUserMemory(hashedEmail);
-  } catch (error) {
-    logEvent('warning', 'auth_magic_link_memory_lookup_failed', errorFields(error, { email_hash: hashedEmail }));
-  }
   const emailContext = {
     ...authProfile(memory),
     subscriber_status: status,
@@ -265,8 +266,7 @@ export async function verifyPendingCode(
   const tableName = process.env.TABLE_NAME;
   if (!tableName) throw new Error('TABLE_NAME is required');
   const hashedEmail = emailHash(email);
-  const codeLimit = Number(process.env.THINGY_MAGIC_LINK_RATE_LIMIT_MAX || MAGIC_LINK_RATE_LIMIT_MAX);
-  if (!(await checkRateLimit(`auth#code:${hashedEmail}`, codeLimit * MAGIC_CODE_MAX_ATTEMPTS))) {
+  if (await wrongCodesUsedUp(email, event)) {
     logEvent('warning', 'auth_code_rate_limited', { email_hash: hashedEmail });
     return { status: 'rate_limited' };
   }
@@ -299,6 +299,7 @@ export async function verifyPendingCode(
     const expected = Buffer.from(storedCodeHash, 'hex');
     const actual = Buffer.from(magicCodeHash(code), 'hex');
     if (expected.length !== actual.length || !nodeCrypto.timingSafeEqual(expected, actual)) {
+      await countWrongCode(email, event);
       logEvent('info', 'auth_code_mismatch', { email_hash: hashedEmail, attempts });
       return { status: 'code_invalid' };
     }
