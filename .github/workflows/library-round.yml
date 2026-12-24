@@ -113,7 +113,8 @@ jobs:
           if [[ -z "$MICROBLOG_API_KEY" && ",$only," == *",blog,"* ]]; then
             echo "::error title=Blog pull skipped::MICROBLOG_API_KEY is not configured, so the blog was NOT pulled into the library."
             echo "BLOG_PULL_SKIPPED=1" >> "$GITHUB_ENV"
-            only="$(tr ',' '\n' <<< "$only" | grep -vx blog | paste -sd, -)"
+            # grep exits 1 when blog was the only source, which is not a failure here.
+            only="$(tr ',' '\n' <<< "$only" | { grep -vx blog || true; } | paste -sd, -)"
           fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
           echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"

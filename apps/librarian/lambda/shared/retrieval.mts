@@ -831,11 +831,15 @@ function publicChunk(chunk: CorpusChunk): CorpusChunk {
   return Object.fromEntries(Object.entries(chunk).filter(([key]) => key !== 'embedding' && !key.startsWith('_')));
 }
 
-function sourceAgeLabel(source: CorpusChunk) {
-  const value = source.publish_date || '';
-  const published = value ? new Date(String(value)) : null;
+export function sourceAgeLabel(source: CorpusChunk, now = Date.now()) {
+  const value = String(source.publish_date || '').trim();
+  const published = value ? new Date(value) : null;
   if (!published || Number.isNaN(published.getTime())) return 'unknown age';
-  const days = Math.max(0, (Date.now() - published.getTime()) / 86400000);
+  // A bare date is a Chicago day (see localDay), and new Date() reads it as
+  // UTC midnight: count whole days from today's Chicago date, so the label
+  // does not turn over five or six hours early.
+  const since = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(CHICAGO_DAY.format(now)) : now;
+  const days = Math.max(0, (since - published.getTime()) / 86400000);
   if (days < 45) return 'recent';
   if (days < 365) return `about ${Math.max(Math.round(days / 30), 1)} months old`;
   const years = Math.max(Math.round(days / 365), 1);
