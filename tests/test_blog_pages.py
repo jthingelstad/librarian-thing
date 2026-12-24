@@ -8,11 +8,15 @@ post), so a page is keyed ``page_id`` and never ``microblog_id``. A page's
 ``publish_date``. Family pages and pages about the website are left out.
 """
 
+import contextlib
 import importlib.util
+import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from librarian_core.corpus import body_hash, build_blog_corpus, build_reference_corpus
 from librarian_core.paths import REPO
@@ -41,6 +45,81 @@ def _item(uid, url, content, *, name="A page", template=None, status="published"
     if template is not None:
         props["microblog-template"] = [template]
     return {"type": ["h-entry"], "properties": props}
+
+
+class PagesFloorTests(unittest.TestCase):
+    """An empty or short pages answer deletes no page file: the same 90%
+    floor as the posts, held before anything is written."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.blog = Path(tmp.name) / "blog"
+        self.pages_dir = self.blog / "pages"
+        self.pages_dir.mkdir(parents=True)
+        self.index_path = self.blog / "index.json"
+        self.known = {}
+        for n in range(10):
+            (self.pages_dir / f"page-{n}.md").write_text("kept\n", encoding="utf-8")
+            self.known[str(n)] = {"path": f"pages/page-{n}.md"}
+        self.index = {"highest_id": 0, "post_count": 0, "posts": {}, "pages": self.known}
+        self.index_path.write_text(json.dumps(self.index), encoding="utf-8")
+        for name, value in (
+            ("BLOG_DIR", self.blog),
+            ("PAGES_DIR", self.pages_dir),
+            ("INDEX_PATH", self.index_path),
+        ):
+            patcher = mock.patch.object(ingest_blog, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _run(self, items, *argv):
+        with (
+            mock.patch.object(ingest_blog, "iter_posts", return_value=[]),
+            mock.patch.object(ingest_blog, "fetch_pages", return_value=items),
+            mock.patch.object(sys, "argv", ["ingest_blog.py", *argv]),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            return ingest_blog.main(), err.getvalue()
+
+    def _files(self):
+        return sorted(path.name for path in self.pages_dir.rglob("*.md"))
+
+    def _items(self, count):
+        return [
+            _item(n, f"https://www.thingelstad.com/page-{n}/", f"Page {n} body.")
+            for n in range(count)
+        ]
+
+    def test_an_empty_answer_deletes_nothing(self):
+        before = self._files()
+        code, err = self._run([])
+        self.assertEqual(code, 1)
+        self.assertIn("refusing to write", err)
+        self.assertEqual(self._files(), before)
+        self.assertEqual(json.loads(self.index_path.read_text(encoding="utf-8")), self.index)
+
+    def test_a_short_answer_deletes_nothing(self):
+        before = self._files()
+        code, _ = self._run(self._items(8))
+        self.assertEqual(code, 1)
+        self.assertEqual(self._files(), before)
+
+    def test_an_answer_at_the_floor_is_written(self):
+        code, _ = self._run(self._items(9))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self._files()), 9)
+        written = json.loads(self.index_path.read_text(encoding="utf-8"))
+        self.assertEqual(written["page_count"], 9)
+
+    def test_a_first_ingest_with_no_known_pages_is_written(self):
+        for path in self.pages_dir.glob("*.md"):
+            path.unlink()
+        self.index_path.write_text(json.dumps({"posts": {}}), encoding="utf-8")
+        code, _ = self._run(self._items(2))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self._files()), 2)
 
 
 class PageIngestTests(unittest.TestCase):

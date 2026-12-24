@@ -416,7 +416,8 @@ def _page_front_matter(page: dict[str, Any]) -> str:
 
 def write_pages(pages: list[dict[str, Any]]) -> int:
     """Write every included page and delete page files no longer included
-    (unpublished, excluded, or moved). Returns the number removed."""
+    (unpublished, excluded, or moved). Returns the number removed. ``main``
+    holds the floor that keeps a short answer from reaching this."""
     keep = set()
     for page in pages:
         path = BLOG_DIR / page["path"]
@@ -559,6 +560,18 @@ def main() -> int:
         reasons[skipped["reason"]] = reasons.get(skipped["reason"], 0) + 1
     for reason, count in sorted(reasons.items()):
         print(f"                {count} {reason}", flush=True)
+    # write_pages deletes every page file the answer did not carry, so the
+    # pages get the posts' floor: a short or empty answer (micro.blog has
+    # answered 200 with nothing during an outage) deletes nothing.
+    known_pages = len(index.get("pages", {}))
+    if len(pages) < PRUNE_FLOOR * known_pages:
+        print(
+            f"refusing to write: micro.blog returned {len(pages)} page(s) to keep, under "
+            f"{PRUNE_FLOOR:.0%} of the {known_pages} the manifest knows; nothing written",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
 
     if args.dry_run:
         print("\n(dry-run — no files written)", flush=True)

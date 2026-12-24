@@ -33,7 +33,7 @@ of a source's files (and more than 5) is refused.
 
 | Path in `data/` | From | Notes |
 |---|---|---|
-| `blog/posts/`, `blog/pages/`, `blog/index.json` | micro.blog | `pipeline/blog/ingest_blog.py --prune`, a full walk; refused when it sees under 90% of the known posts. The pages' passages are the reference corpus's; their records, links and photos stay in the blog corpus |
+| `blog/posts/`, `blog/pages/`, `blog/index.json` | micro.blog | `pipeline/blog/ingest_blog.py --prune`, a full walk; refused when it sees under 90% of the known posts or of the known pages. The pages' passages are the reference corpus's; their records, links and photos stay in the blog corpus |
 | `weekly/archive/<n>.md` | weekly.thingelstad.com `apps/site/archive/` | the source of authority for issues, `audio_*` included |
 | `issues/<n>/archive.md` | derived | the weekly page less its web-only keys and generated notice; what the corpus reads. Never edit it: the next export overwrites it |
 | `site/about.njk`, `site/support.njk`, `site/_data/support.json` | weekly.thingelstad.com `apps/site/` | `site_page` grounding chunks (origin story, membership, nonprofit history), in the reference corpus |
