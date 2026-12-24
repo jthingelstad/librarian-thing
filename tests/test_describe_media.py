@@ -7,11 +7,17 @@ Plan docs/PLAN-2026-10-01-qa-followups.md, plan 4 step 2.
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.util
 import io
+import json
+import tempfile
 import unittest
 import unittest.mock
+from pathlib import Path
 
+import anthropic
+import httpx
 import requests
 from librarian_core.paths import REPO
 from PIL import Image
@@ -103,10 +109,6 @@ class SourceTest(unittest.TestCase):
         self.assertTrue(describe_media.fetchable("http://files.thingelstad.com/a.png"))
         self.assertTrue(describe_media.fetchable("https://pbs.twimg.com/media/x.jpg"))
         self.assertFalse(describe_media.fetchable("data:image/png;base64,AAAA"))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class CollectUrlsTest(unittest.TestCase):
@@ -210,3 +212,97 @@ class DescribeTest(unittest.TestCase):
         with self.assertRaises(describe_media.ImageFailure) as caught:
             describe_media.describe(client, self.URL)
         self.assertEqual(caught.exception.code, "max_tokens")
+
+
+def _api_error(cls, status: int):
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return cls("stubbed", response=httpx.Response(status, request=request), body=None)
+
+
+class TransientFailureTest(unittest.TestCase):
+    """A rate limit, a timeout or a 5xx is never an image's sidecar entry:
+    the normal pass skips every URL the sidecar holds, so a stored transient
+    error would keep the photo undescribed for good."""
+
+    A = "https://www.thingelstad.com/uploads/2025/a.jpg"
+    B = "https://www.thingelstad.com/uploads/2025/b.jpg"
+    C = "https://www.thingelstad.com/uploads/2025/c.jpg"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sidecar = Path(tmp.name) / "media-descriptions.json"
+
+    def _run(self, outcomes: dict, *argv: str, urls=None):
+        calls: dict[str, int] = {}
+
+        def describe(client, url, source=None):
+            calls[url] = calls.get(url, 0) + 1
+            outcome = outcomes[url]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return {"description": outcome, "model": "m", "described_at": "now"}
+
+        out = io.StringIO()
+        with (
+            unittest.mock.patch.object(describe_media, "SIDECAR", self.sidecar),
+            unittest.mock.patch.object(describe_media, "load_dotenv"),
+            unittest.mock.patch.object(
+                describe_media, "collect_urls", return_value=urls or list(outcomes)
+            ),
+            unittest.mock.patch.object(describe_media, "describe", describe),
+            unittest.mock.patch.object(describe_media.anthropic, "Anthropic"),
+            unittest.mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}),
+            unittest.mock.patch("sys.argv", ["describe_media.py", *argv]),
+            contextlib.redirect_stdout(out),
+        ):
+            code = describe_media.main()
+        return code, calls, out.getvalue(), json.loads(self.sidecar.read_text())
+
+    def test_transient_failures_leave_no_entry(self):
+        code, calls, said, sidecar = self._run(
+            {
+                self.A: "A red barn.",
+                self.B: _api_error(anthropic.RateLimitError, 429),
+                self.C: _api_error(anthropic.InternalServerError, 529),
+            }
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            sidecar, {self.A: {"description": "A red barn.", "model": "m", "described_at": "now"}}
+        )
+        # Each was tried on both passes before being left for the next run.
+        self.assertEqual((calls[self.B], calls[self.C]), (2, 2))
+        self.assertIn("left for the next run: 2 image(s)", said)
+
+    def test_a_timeout_leaves_no_entry(self):
+        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        _, _, _, sidecar = self._run({self.A: anthropic.APITimeoutError(request=request)})
+        self.assertEqual(sidecar, {})
+
+    def test_a_permanent_failure_is_still_recorded(self):
+        _, calls, _, sidecar = self._run(
+            {
+                self.A: _api_error(anthropic.BadRequestError, 400),
+                self.B: describe_media.ImageFailure("refusal"),
+            }
+        )
+        self.assertEqual(sidecar[self.A]["error"], "api_400")
+        self.assertEqual(sidecar[self.B]["error"], "refusal")
+        self.assertEqual((calls[self.A], calls[self.B]), (1, 1))
+
+    def test_a_transient_failure_keeps_the_entry_a_url_already_had(self):
+        held = {self.A: {"description": "The old words.", "model": "m"}}
+        self.sidecar.write_text(json.dumps(held))
+        _, _, _, sidecar = self._run(
+            {self.A: _api_error(anthropic.RateLimitError, 429)}, "--url", self.A
+        )
+        self.assertEqual(sidecar, held)
+
+    def test_the_sidecar_is_replaced_whole(self):
+        self._run({self.A: "A red barn."})
+        self.assertEqual([path.name for path in self.sidecar.parent.iterdir()], [self.sidecar.name])
+
+
+if __name__ == "__main__":
+    unittest.main()
