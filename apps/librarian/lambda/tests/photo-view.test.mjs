@@ -73,3 +73,182 @@ test('the view_photo declaration derives from the published spec - no drift', as
   assert.ok(decl.description.includes('media_search'));
   assert.ok(decl.inputSchema.properties.image_urls);
 });
+
+// Stands in for fetch, recording each call, so no test touches the network.
+async function withFetch(handler, run) {
+  const saved = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), redirect: init?.redirect });
+    return handler(String(url), calls.length);
+  };
+  try {
+    return await run(calls);
+  } finally {
+    globalThis.fetch = saved;
+  }
+}
+
+const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1];
+function jpeg(bytes) {
+  const data = Buffer.alloc(bytes, 7);
+  Buffer.from(JPEG_HEAD).copy(data);
+  return data;
+}
+
+// A body that hands out `total` bytes in chunks and counts what was pulled.
+function countedBody(total, chunk = 64 * 1024) {
+  const state = { pulled: 0, cancelled: false };
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        if (state.pulled >= total) return controller.close();
+        const size = Math.min(chunk, total - state.pulled);
+        const data = state.pulled === 0 ? jpeg(size) : new Uint8Array(size);
+        state.pulled += size;
+        controller.enqueue(data);
+      },
+      cancel() {
+        state.cancelled = true;
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  return { stream, state };
+}
+
+const PHOTO = 'https://www.thingelstad.com/uploads/2026/x.jpg';
+
+test('view_photo refuses a redirect off the archive image hosts before following it', async () => {
+  const { fetchPhotos } = await import('../dist/shared/photo-view.mjs');
+  await withFetch(
+    () => new Response(null, { status: 302, headers: { location: 'https://example.com/elsewhere.jpg' } }),
+    async (calls) => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.deepEqual(result.photos, []);
+      assert.deepEqual(result.refused, [{ url: PHOTO, reason: 'redirected off the archive image hosts' }]);
+      assert.deepEqual(calls, [{ url: PHOTO, redirect: 'manual' }], 'the off-list address is never requested');
+    }
+  );
+  // The same for a redirect to plain http, an address inside the network, or no location at all.
+  for (const location of ['http://example.com/x.jpg', 'http://169.254.169.254/latest/meta-data/', '']) {
+    await withFetch(
+      () => new Response(null, { status: 301, headers: location ? { location } : {} }),
+      async (calls) => {
+        const result = await fetchPhotos([PHOTO]);
+        assert.equal(result.refused[0]?.reason, 'redirected off the archive image hosts', location);
+        assert.equal(calls.length, 1, location);
+      }
+    );
+  }
+});
+
+test('view_photo follows a redirect that stays on the archive image hosts', async () => {
+  const { fetchPhotos } = await import('../dist/shared/photo-view.mjs');
+  const moved = 'https://cdn.uploads.micro.blog/12/x.jpg';
+  await withFetch(
+    (url) =>
+      url === PHOTO
+        ? new Response(null, { status: 302, headers: { location: moved } })
+        : new Response(jpeg(2000), { status: 200 }),
+    async (calls) => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.deepEqual(result.refused, []);
+      assert.equal(result.photos[0].bytes, 2000);
+      assert.equal(result.photos[0].url, PHOTO);
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        [PHOTO, moved]
+      );
+    }
+  );
+  // A relative location stays on the host; a loop stops.
+  await withFetch(
+    () => new Response(null, { status: 302, headers: { location: '/uploads/2026/again.jpg' } }),
+    async (calls) => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.equal(result.refused[0].reason, 'redirected too many times');
+      assert.equal(calls.length, 4);
+      assert.equal(calls[1].url, 'https://www.thingelstad.com/uploads/2026/again.jpg');
+    }
+  );
+});
+
+test('view_photo stops reading a body at its size cap', async () => {
+  const { fetchPhotos, readBodyCapped, VIEW_PHOTO_MAX_IMAGE_BYTES } = await import('../dist/shared/photo-view.mjs');
+  // 50 MB with no content-length (a stream): read to the cap and no further.
+  const huge = countedBody(50_000_000);
+  await withFetch(
+    (url) => (url === PHOTO ? new Response(huge.stream, { status: 200 }) : new Response(null, { status: 404 })),
+    async (calls) => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.equal(result.refused[0].reason, 'too large for inline viewing \u2014 link to it instead');
+      assert.ok(huge.state.cancelled, 'the rest of the body is cancelled');
+      assert.ok(
+        huge.state.pulled <= VIEW_PHOTO_MAX_IMAGE_BYTES + 2 * 64 * 1024,
+        `pulled ${huge.state.pulled} bytes of 50 MB`
+      );
+      // The oversized original still gets its one try at viewing size.
+      assert.match(calls[1].url, /^https:\/\/micro\.blog\/photos\/1024\//);
+    }
+  );
+  // A declared length over the cap: only enough to judge the type is read.
+  const declared = countedBody(3_400_000, 1024);
+  await withFetch(
+    (url) =>
+      url === PHOTO
+        ? new Response(declared.stream, { status: 200, headers: { 'content-length': '3400000' } })
+        : new Response(jpeg(300_000), { status: 200 }),
+    async () => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.equal(result.photos[0].bytes, 300_000, 'the resized copy is shown');
+      assert.ok(declared.state.pulled <= 8 * 1024, `pulled ${declared.state.pulled} bytes`);
+    }
+  );
+  // An oversized answer from the resize proxy is capped too.
+  const proxy = countedBody(50_000_000);
+  await withFetch(
+    (url) =>
+      url === PHOTO
+        ? new Response(jpeg(10), { status: 200, headers: { 'content-length': '2000000' } })
+        : new Response(proxy.stream, { status: 200 }),
+    async () => {
+      const result = await fetchPhotos([PHOTO]);
+      assert.equal(result.refused.length, 1);
+      assert.ok(proxy.state.pulled <= VIEW_PHOTO_MAX_IMAGE_BYTES + 2 * 64 * 1024);
+    }
+  );
+  // The helper: a body at the cap is complete, one byte over is not.
+  const exact = await readBodyCapped(new Response(Buffer.alloc(100)), 100);
+  assert.deepEqual([exact.buffer.length, exact.complete], [100, true]);
+  const over = await readBodyCapped(new Response(Buffer.alloc(101)), 100);
+  assert.deepEqual([over.buffer.length, over.complete], [100, false]);
+  const empty = await readBodyCapped(new Response(null), 100);
+  assert.deepEqual([empty.buffer.length, empty.complete], [0, true]);
+});
+
+test('view_photo still shows an ordinary photo and names what it will not', async () => {
+  const { fetchPhotos } = await import('../dist/shared/photo-view.mjs');
+  await withFetch(
+    (url) =>
+      url.endsWith('page.jpg')
+        ? new Response('<html><body>not a photo</body></html>', { status: 200 })
+        : url.endsWith('gone.jpg')
+          ? new Response(null, { status: 404 })
+          : new Response(jpeg(5000), { status: 200, headers: { 'content-length': '5000' } }),
+    async () => {
+      const result = await fetchPhotos([
+        PHOTO,
+        'https://www.thingelstad.com/uploads/2026/page.jpg',
+        'https://www.thingelstad.com/uploads/2026/gone.jpg'
+      ]);
+      assert.equal(result.photos.length, 1);
+      assert.equal(result.photos[0].mimeType, 'image/jpeg');
+      assert.equal(Buffer.from(result.photos[0].dataBase64, 'base64').length, 5000);
+      assert.deepEqual(
+        result.refused.map((entry) => entry.reason),
+        ['not an image (by content, not just headers)', 'fetch failed (404)']
+      );
+    }
+  );
+});
