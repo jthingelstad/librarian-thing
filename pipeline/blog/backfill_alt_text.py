@@ -305,7 +305,7 @@ def run_fill(*, write: bool, year: int | None, limit_posts: int | None, max_visi
         # Back up the original live body before touching the live post.
         (BACKUP_DIR / f"{mbid}.md").write_text(live_body, encoding="utf-8")
         try:
-            microblog.update_post_content(url, new_body)
+            microblog.update_post_content(url, new_body, categories=microblog._categories(props))
         except Exception as exc:  # noqa: BLE001
             writes_failed += 1
             print(
