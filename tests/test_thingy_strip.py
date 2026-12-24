@@ -103,6 +103,47 @@ class ThingyStripTests(unittest.TestCase):
         body = f'{J1}\n\n```\n# comment\n```\n\n<div class="from-thingy">\n\n{T}\n\n</div>\n'
         self.assertEqual(strip(body).rstrip(), f"{J1}\n\n```\n# comment\n```")
 
+    def test_a_closing_div_in_code_does_not_end_the_block(self):
+        tail = "Thingy says more after the code."
+        for code in (
+            "The frame ends with `</div>` on its own line.",
+            "The frame ends with ``</div>`` on its own line.",
+            "```html\n</div>\n```",
+            "~~~\n</div>\n~~~",
+            "````\n```\n</div>\n```\n````",
+        ):
+            with self.subTest(code=code):
+                body = f'{J1}\n\n<div class="from-thingy">\n\n{T}\n\n{code}\n\n{tail}\n\n</div>\n\n{J2}\n'
+                self.assertEqual(self.assertStripped(body), f"{J1}\n\n{J2}\n")
+
+    def test_an_opening_div_in_code_does_not_leave_the_block_unclosed(self):
+        for code in ("Write `<div>` to open one.", "```html\n<div>\n```"):
+            with self.subTest(code=code):
+                body = (
+                    f'{J1}\n\n<div class="from-thingy">\n\n{T}\n\n{code}\n\n</div>\n\n{J2}\n\n'
+                    "<div>\nJamie box\n</div>\n"
+                )
+                self.assertStripped(body, "<div>\nJamie box\n</div>")
+
+    def test_a_lone_backtick_is_not_code(self):
+        # No partner in its paragraph, so it opens nothing and the real
+        # close still ends the block.
+        body = (
+            f'{J1}\n\n<div class="from-thingy">\n\n{T} A stray ` here.\n\n</div>\n\n'
+            f"{J2} with `code`.\n"
+        )
+        self.assertEqual(self.assertStripped(body), f"{J1}\n\n{J2} with `code`.\n")
+
+    def test_a_fence_left_open_in_the_block_fails_loud(self):
+        body = f'{J1}\n\n<div class="from-thingy">\n\n{T}\n\n```\ncode\n\n</div>\n\n{J2}\n'
+        with self.assertRaisesRegex(ValueError, "unclosed Thingy block"):
+            strip(body)
+
+    def test_jamies_code_after_the_block_is_untouched(self):
+        after = "Jamie writes `</div>` and:\n\n```\n<div>\n```\n"
+        body = f'{J1}\n\n<div class="from-thingy">\n\n{T}\n\n</div>\n\n{J2}\n\n{after}'
+        self.assertEqual(self.assertStripped(body), f"{J1}\n\n{J2}\n\n{after}")
+
     @requires_archive
     def test_real_issues_lose_only_the_thingy_blocks(self):
         touched = {}

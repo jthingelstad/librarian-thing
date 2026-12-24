@@ -217,17 +217,86 @@ def read_issue(path: Path) -> tuple[dict[str, Any], str]:
 # </div> that balances it, counting nested divs. A close on the same line as
 # text or indented still ends it; an unclosed frame raises instead of eating
 # Jamie's text or leaking Thingy's.
+# A div tag written as code inside the block (a fenced block, or a code span
+# such as `</div>`) is text, not markup, and is not counted: counting it ended
+# the block early and left the rest of Thingy's words in the corpus, and an
+# opening tag in code left the block unclosed.
 THINGY_OPEN_RE = re.compile(
     r"""<div\b[^>]*?\bclass\s*=\s*["']?[^"'>]*?\bfrom-thingy\b(?![\w-])[^>]*>""", re.I
 )
 _DIV_TAG_RE = re.compile(r"<(/?)div\b[^>]*>", re.I)
 _TRAILING_LINE_RE = re.compile(r"[ \t]*(?:\r?\n)?")
 _HEADING_BEFORE_RE = re.compile(r"(?:^|\n)(#{1,4})\s+[^\n]*\S[^\n]*\n\s*\Z")
+_FENCE_LINE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+_BACKTICK_RUN_RE = re.compile(r"`+")
+_BLANK_LINE_RE = re.compile(r"\n[ \t\r]*\n")
+
+
+def _code_span_ranges(body: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Markdown code spans in ``body[start:end]``, which holds no fenced
+    block: a run of backticks closed by the next run of the same length in
+    the same paragraph. A run with no partner is plain text."""
+    ranges: list[tuple[int, int]] = []
+    paragraph = start
+    while paragraph < end:
+        blank = _BLANK_LINE_RE.search(body, paragraph, end)
+        stop = blank.start() if blank else end
+        runs = list(_BACKTICK_RUN_RE.finditer(body, paragraph, stop))
+        index = 0
+        while index < len(runs):
+            width = len(runs[index].group())
+            for later in range(index + 1, len(runs)):
+                if len(runs[later].group()) == width:
+                    ranges.append((runs[index].start(), runs[later].end()))
+                    index = later
+                    break
+            index += 1
+        paragraph = blank.end() if blank else end
+    return ranges
+
+
+def _code_ranges(body: str, start: int) -> list[tuple[int, int]]:
+    """The spans of ``body`` from ``start`` on that are markdown code: fenced
+    blocks (backticks or tildes; one left open runs to the end) and code
+    spans in the text between them."""
+    ranges: list[tuple[int, int]] = []
+    fence: tuple[str, int, int] | None = None
+    prose = position = start
+    while position < len(body):
+        newline = body.find("\n", position)
+        line_end = len(body) if newline < 0 else newline + 1
+        at_line_start = position == 0 or body[position - 1] == "\n"
+        mark = _FENCE_LINE_RE.match(body, position, line_end) if at_line_start else None
+        if mark and fence is None:
+            # A backtick fence's info string holds no backtick: ```x``` on one
+            # line is a code span.
+            if mark.group(1)[0] == "~" or "`" not in mark.group(2):
+                ranges.extend(_code_span_ranges(body, prose, position))
+                fence = (mark.group(1)[0], len(mark.group(1)), position)
+        elif mark and fence is not None:
+            closes = (
+                mark.group(1)[0] == fence[0]
+                and len(mark.group(1)) >= fence[1]
+                and not mark.group(2).strip()
+            )
+            if closes:
+                ranges.append((fence[2], line_end))
+                fence = None
+                prose = line_end
+        position = line_end
+    if fence is not None:
+        ranges.append((fence[2], len(body)))
+    else:
+        ranges.extend(_code_span_ranges(body, prose, len(body)))
+    return sorted(ranges)
 
 
 def _thingy_block_end(body: str, start: int) -> int:
+    code = _code_ranges(body, start)
     depth = 0
     for tag in _DIV_TAG_RE.finditer(body, start):
+        if any(begin <= tag.start() < finish for begin, finish in code):
+            continue
         depth += -1 if tag.group(1) else 1
         if depth == 0:
             return _TRAILING_LINE_RE.match(body, tag.end()).end()
