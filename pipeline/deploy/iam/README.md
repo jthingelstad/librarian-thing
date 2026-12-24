@@ -48,22 +48,24 @@ See `apps/librarian/infra/NATIVE-WEB.md` for release ordering and rollback.
   mapping identifiers are deliberately pinned to production: replacing those
   resources or creating a CloudFront distribution needs a reviewed
   administrator policy update first.
-- `cloudformation-iam.json`: only the application's two role-name families.
+- `cloudformation-iam.json`: only the application's one role-name family
+  (`LibrarianFunctionRole`).
   New roles must have the corresponding reviewed permissions boundary. The
   service role cannot remove boundaries, edit boundary policies, edit itself,
   or edit the OIDC role. Passing roles is restricted to the intended services.
 - `runtime-boundary.json`: caps the Lambdas' role at its existing runtime
-  permissions. `evaluation-boundary.json` capped `BedrockEvaluationRole`,
-  which left the stack on 2026-12-24 (last used 2026-04-28, by a Bedrock
-  model evaluation job nothing in the repo starts). Its live managed policy
-  `WeeklyThingLibrarianEvaluationBoundary` and the three
-  `BedrockEvaluationRole*` statements in `cloudformation-iam.json` are kept
-  until that deploy has deleted the role (CloudFormation needs
-  `iam:DeleteRole` on it); an administrator removes them afterwards with
-  `setup-oidc.sh apply`. The runtime boundary still allows reads and writes
-  under `artifacts/dispatches/*` that the stack no longer grants; narrowing
-  it is the same administrator step (`setup-oidc.sh runtime-boundary`).
-  These policies are managed by
+  permissions. It followed the role down on 2026-12-24: no Bedrock Claude or
+  Nova model and no `bedrock:InvokeModelWithResponseStream` (Claude runs on
+  the Anthropic API; a revert to Bedrock restores the grants here and in the
+  template with the code), and under `artifacts/dispatches/*` only the
+  delete that profile deletion makes. `evaluation-boundary.json`, which
+  capped `BedrockEvaluationRole`, is gone with that role (it left the stack
+  on 2026-12-24, last used 2026-04-28 by a Bedrock model evaluation job
+  nothing in the repo starts), and so are the role's three statements in
+  `cloudformation-iam.json`. `iam_setup.py` lists its live managed policy,
+  `WeeklyThingLibrarianEvaluationBoundary`, in `RETIRED_POLICIES`: `apply`
+  deletes a retired policy that nothing is attached to, and `verify` fails
+  while one exists. This policy is managed by
   an administrator, outside the application stack. New model permissions must
   be reflected here before a model rollout. The runtime boundary allows
   `secretsmanager:GetSecretValue` on `weekly-thing-librarian-runtime` only
@@ -100,6 +102,12 @@ bash pipeline/deploy/setup-oidc.sh verify --profile cloud-engineer
 on any finding, saves private IAM rollback metadata outside the repository,
 installs application boundaries before delegating their management, installs the
 CloudFormation service role, and replaces the OIDC role's legacy attachments.
+Last, it deletes each managed policy in `RETIRED_POLICIES` that still exists,
+after writing its document to the snapshot, and refuses one that is attached
+to anything. `validate` (and so every command that writes) also refuses a
+boundary that takes away something the live role still grants, so a narrower
+`runtime-boundary.json` is applied only after the deploy that narrowed the
+role.
 `deploy-policy` validates the same way, then installs only a changed
 `deploy.json` as a new default version of `WeeklyThingLibrarianDeployScoped`
 and verifies: the step for a reviewed change to CI's access, such as the
@@ -138,7 +146,7 @@ ability to execute this recovery.
 Acceptance includes Access Analyzer, allow/deny IAM simulation, repository gates,
 a successful production OIDC code deploy, normal corpus-upload acceptance,
 source/live policy equality, healthy API/alarms, and a subsequent natural deploy.
-Runtime policy boundaries require checking that the current Lambda and evaluation
+Runtime policy boundaries require checking that the current Lambda
 permissions remain allowed before applying them.
 
 ## Legacy credentials

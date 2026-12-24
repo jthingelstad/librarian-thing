@@ -214,6 +214,108 @@ def test_template_runtime_permissions_fit_reviewed_boundaries():
                         ), f"Review {name}: {action} {resource} exceeds its boundary"
 
 
+def test_the_runtime_boundary_holds_nothing_the_role_gave_up():
+    """The boundary follows the role down (2026-12-24): no Bedrock Claude or
+    Nova, no streaming call, and under artifacts/dispatches/ only the delete
+    profile deletion makes."""
+    text = json.dumps(policy("runtime-boundary"))
+    assert "anthropic" not in text and "nova" not in text
+    assert "InvokeModelWithResponseStream" not in text
+    dispatches = [
+        statement
+        for statement in policy("runtime-boundary")["Statement"]
+        if "dispatches" in json.dumps(statement["Resource"])
+    ]
+    assert [statement["Action"] for statement in dispatches] == ["s3:DeleteObject"]
+
+
+def iam_setup():
+    spec = importlib.util.spec_from_file_location(
+        "librarian_iam_setup", ROOT / "pipeline/deploy/iam_setup.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_evaluation_role_left_no_iam_behind():
+    """BedrockEvaluationRole left the stack on 2026-12-24. Nothing the
+    CloudFormation role may do names it or its boundary, the boundary's
+    document is gone, and the setup retires the live managed policy."""
+    documents = ROOT / "pipeline/deploy/iam"
+    assert not (documents / "evaluation-boundary.json").exists()
+    for path in documents.glob("*.json"):
+        assert "Evaluation" not in path.read_text(), path.name
+    setup = iam_setup()
+    assert setup.RETIRED_POLICIES == ("WeeklyThingLibrarianEvaluationBoundary",)
+    assert not set(setup.RETIRED_POLICIES) & {name for name, _ in setup.BOUNDARIES.values()}
+
+
+class FakeIam:
+    """The few IAM calls the retirement makes, over one managed policy."""
+
+    class exceptions:
+        class NoSuchEntityException(Exception):
+            pass
+
+    def __init__(self, *, exists=True, attached=(), versions=("v1",)):
+        self.exists = exists
+        self.attached = list(attached)
+        self.versions = list(versions)
+        self.calls = []
+
+    def get_policy(self, PolicyArn):
+        if not self.exists:
+            raise self.exceptions.NoSuchEntityException()
+        return {"Policy": {"DefaultVersionId": self.versions[-1]}}
+
+    def get_policy_version(self, PolicyArn, VersionId):
+        return {"PolicyVersion": {"Document": {"Version": "2012-10-17", "Statement": []}}}
+
+    def get_paginator(self, name):
+        assert name == "list_entities_for_policy"
+        pages = [{"PolicyGroups": [], "PolicyUsers": [], "PolicyRoles": self.attached}]
+        return Mock(paginate=lambda **_: pages)
+
+    def list_policy_versions(self, PolicyArn):
+        return {
+            "Versions": [
+                {"VersionId": version, "IsDefaultVersion": version == self.versions[-1]}
+                for version in self.versions
+            ]
+        }
+
+    def delete_policy_version(self, PolicyArn, VersionId):
+        self.calls.append(("delete_policy_version", VersionId))
+
+    def delete_policy(self, PolicyArn):
+        self.calls.append(("delete_policy", PolicyArn))
+        self.exists = False
+
+
+def test_a_retired_policy_is_deleted_only_when_nothing_holds_it():
+    setup = iam_setup()
+    name = setup.RETIRED_POLICIES[0]
+    arn = setup.POLICY_PREFIX + name
+
+    gone = FakeIam(exists=False)
+    assert setup.delete_retired(gone, name) is False
+    assert gone.calls == []
+
+    unused = FakeIam(versions=("v1", "v2"))
+    assert setup.retired_policy(unused, name)["attached"] == []
+    assert setup.delete_retired(unused, name) is True
+    # Older versions go first: IAM refuses to delete a policy that has any.
+    assert unused.calls == [("delete_policy_version", "v1"), ("delete_policy", arn)]
+    assert setup.retired_policy(unused, name) is None
+
+    held = FakeIam(attached=[{"RoleName": "some-role", "RoleId": "AROA"}])
+    with pytest.raises(RuntimeError, match="still attached"):
+        setup.delete_retired(held, name)
+    assert held.calls == []
+
+
 def test_tags_follow_the_account_standard(monkeypatch):
     standard = {
         "Application": "Thingelstad",

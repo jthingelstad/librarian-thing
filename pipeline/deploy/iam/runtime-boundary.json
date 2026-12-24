@@ -39,41 +39,20 @@
         "arn:aws:s3:::weekly-thing-librarian/artifacts/podcast_corpus.json",
         "arn:aws:s3:::weekly-thing-librarian/artifacts/reference_corpus.json",
         "arn:aws:s3:::weekly-thing-librarian/artifacts/links_corpus.json",
-        "arn:aws:s3:::weekly-thing-librarian/artifacts/keyword_index.db",
-        "arn:aws:s3:::weekly-thing-librarian/artifacts/dispatches/*"
+        "arn:aws:s3:::weekly-thing-librarian/artifacts/keyword_index.db"
       ]
     },
     {
       "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:DeleteObject"
-      ],
+      "Action": "s3:DeleteObject",
       "Resource": [
         "arn:aws:s3:::weekly-thing-librarian/artifacts/dispatches/*"
       ]
     },
     {
       "Effect": "Allow",
-      "Action": [
-        "bedrock:InvokeModel",
-        "bedrock:InvokeModelWithResponseStream"
-      ],
+      "Action": "bedrock:InvokeModel",
       "Resource": [
-        "arn:aws:bedrock:us-east-1:999153317627:inference-profile/us.anthropic.claude-sonnet-4-6",
-        "arn:aws:bedrock:us-east-1:999153317627:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
-        "arn:aws:bedrock:us-east-1:999153317627:inference-profile/us.anthropic.claude-opus-4-6-v1",
-        "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
-        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6",
-        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
-        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-4-6-v1",
-        "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6",
-        "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
-        "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-opus-4-6-v1",
-        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6",
-        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
-        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-opus-4-6-v1",
         "arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-english-v3",
         "arn:aws:bedrock:us-east-1:999153317627:inference-profile/us.cohere.embed-v4:0",
         "arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4:0",
