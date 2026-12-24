@@ -5500,14 +5500,14 @@ function pageTitle(html: string) {
 }
 
 // An end tag is matched as a browser reads it: the name, then `>`, or
-// whitespace or `/` and anything up to `>` (`</script >` and `</script x>`
+// HTML's ASCII whitespace or `/` and anything up to `>` (`</script >` and `</script x>`
 // close the element; `</script-template>` inside a script does not). `&amp;`
 // is decoded last, so `&amp;lt;` reads `&lt;`, the text the page shows, and
 // never becomes a `<`.
 function htmlToText(html: string) {
   return html
-    .replace(/<script[\s\S]*?<\/script(?:[\s/][^>]*)?>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style(?:[\s/][^>]*)?>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script(?:[\t\n\f\r /][^>]*)?>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style(?:[\t\n\f\r /][^>]*)?>/gi, ' ')
     .replace(/<(?:nav|header|footer|aside)[\s\S]*?<\/(?:nav|header|footer|aside)>/gi, ' ')
     .replace(/<br\s*\/?\s*>|<\/p>|<\/h[1-6]>|<\/li>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')

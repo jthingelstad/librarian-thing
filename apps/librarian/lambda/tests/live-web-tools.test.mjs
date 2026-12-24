@@ -81,12 +81,14 @@ test('fetch_page drops a script whose end tag carries a space or an attribute', 
       '<script>var hidden = 1;</script ><p>One.</p>' +
       '<SCRIPT>var shouting = 2;</SCRIPT foo="bar"><p>Two.</p>' +
       '<script>var plain = 3;</script><p>Three.</p>' +
-      '<script>const t = "</script-template>"; const hidden = "not page text";</script\n><p>Four.</p></body></html>',
+      '<script>const t = "</script-template>"; const hidden = "not page text";</script\n><p>Four.</p>' +
+      // A no-break space is not HTML whitespace, so this is no end tag either.
+      '<script>const u = "</script\u00a0>"; const hidden = "nor this";</script/><p>Five.</p></body></html>',
     { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
   );
   await withFetch([page], async () => {
     const { source } = await fetchPage({ url: 'https://www.thingelstad.com/2026/12/24/scripts.html' });
-    assert.equal(source.text, 'T One.' + '\n' + 'Two.' + '\n' + 'Three.' + '\n' + 'Four.');
+    assert.equal(source.text, 'T One.' + '\n' + 'Two.' + '\n' + 'Three.' + '\n' + 'Four.' + '\n' + 'Five.');
   });
 });
 
