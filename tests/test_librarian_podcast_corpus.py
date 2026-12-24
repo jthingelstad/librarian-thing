@@ -30,6 +30,16 @@ def _episode(source_dir: Path, *, body: str, transcript: str) -> None:
 
 
 class PodcastCorpusTests(unittest.TestCase):
+    def test_a_missing_transcript_fails_and_keeps_the_last_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output = Path(tmp) / "episodes", Path(tmp) / "out"
+            _episode(source, body="Notes.", transcript="The words.")
+            (written,) = import_episodes(source_dir=source, output_dir=output)
+            (source / "001-how-do-you-start-a-podcast.txt").unlink()
+            with self.assertRaisesRegex(RuntimeError, "transcript that is missing"):
+                import_episodes(source_dir=source, output_dir=output)
+            self.assertIn("The words.", written.read_text(encoding="utf-8"))
+
     def test_import_normalizes_another_thing_episode(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "another" / "content" / "episodes"

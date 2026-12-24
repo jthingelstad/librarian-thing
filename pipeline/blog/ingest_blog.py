@@ -42,7 +42,10 @@ byte-identically (fixed front-matter key order) so the embed cache stays warm.
 returns (deleted, unpublished) leave the manifest, and post files the walk did
 not write (those, and old paths of posts whose URL changed) are removed. It
 refuses, writing nothing, when the walk saw fewer than 90% of the posts the
-manifest knows, since a short walk is an outage, not a mass deletion.
+manifest knows, or when more than 100 of them are gone, since a short walk is
+an outage, not a mass deletion. (One empty page at the end of the walk loses
+up to 500 posts, about 5%.) After a real mass deletion, set
+``BLOG_PRUNE_MAX`` to the number for one pull.
 
 Usage::
 
@@ -107,6 +110,8 @@ DEFAULT_MICROPUB_URL = "https://micro.blog/micropub"
 PAGE_SIZE = 500
 # --prune refuses a walk that saw fewer than this share of the known posts.
 PRUNE_FLOOR = 0.9
+# ... or that lost more than this many of them.
+PRUNE_MAX = 100
 _TIMEOUT = 60.0
 _UA = "WeeklyThing-BlogIngest/1.0"
 _URL_DATE_RE = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
@@ -369,6 +374,17 @@ def render_pages(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
     return pages, excluded
 
 
+def prune_refusal(known: set[int], walked: set[int]) -> str | None:
+    """Why a full walk is too short to delete what it did not see, or None."""
+    gone = len(known - walked)
+    limit = int(os.environ.get("BLOG_PRUNE_MAX") or PRUNE_MAX)
+    if len(walked) < PRUNE_FLOOR * len(known):
+        return f"the walk saw {len(walked)} post(s), under {PRUNE_FLOOR:.0%} of the {len(known)}"
+    if gone > limit:
+        return f"the walk did not see {gone} (over {limit}, BLOG_PRUNE_MAX) of the {len(known)}"
+    return None
+
+
 # ── file + manifest ───────────────────────────────────────────────────
 
 
@@ -527,11 +543,12 @@ def main() -> int:
         flush=True,
     )
     posts = iter_posts(limit=args.limit, known_uids=known_uids)
-    known_count = len(index.get("posts", {}))
-    if args.prune and len(posts) < PRUNE_FLOOR * known_count:
+    refusal = args.prune and prune_refusal(
+        {int(uid) for uid in index.get("posts", {})}, {post["id"] for post in posts}
+    )
+    if refusal:
         print(
-            f"refusing to prune: the walk saw {len(posts)} post(s), under "
-            f"{PRUNE_FLOOR:.0%} of the {known_count} the manifest knows; nothing written",
+            f"refusing to prune: {refusal} the manifest knows; nothing written",
             file=sys.stderr,
             flush=True,
         )
