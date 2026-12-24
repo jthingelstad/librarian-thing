@@ -134,7 +134,16 @@ jobs:
             echo "::warning title=data/ in git::git tracks files under data/ again; the library export replaces them"
           fi
           rm -rf data
-          uv run --locked --no-dev python pipeline/library/library.py round --only "$ONLY"
+          # Exit 3: some sources failed and the rest were uploaded. Their build
+          # still starts below, and the run fails at the end.
+          code=0
+          uv run --locked --no-dev python pipeline/library/library.py round --only "$ONLY" || code=$?
+          if [[ "$code" == 3 ]]; then
+            echo "::error title=Some sources were not pulled::The log of this step names them. The others are in the library."
+            echo "SOURCES_FAILED=1" >> "$GITHUB_ENV"
+          elif [[ "$code" != 0 ]]; then
+            exit "$code"
+          fi
 
       # The send's receipt: the issue's archive page is in the library now.
       - name: The sent issue arrived
@@ -171,6 +180,13 @@ jobs:
           if [[ -n "$ISSUE" ]]; then args+=(-f "issue=$ISSUE"); fi
           gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main "${args[@]}"
           echo "Started deploy.yml (scope=library${ISSUE:+, issue=$ISSUE})."
+
+      - name: Fail if a source was not pulled
+        if: always() && env.SOURCES_FAILED == '1'
+        run: |
+          echo "A source was not pulled (see 'Pull the sources into the library')."
+          echo "The others were. Failing so this does not report green."
+          exit 1
 
       - name: Fail if the blog was skipped
         if: always() && env.BLOG_PULL_SKIPPED == '1'

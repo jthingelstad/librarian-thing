@@ -611,6 +611,9 @@ async function streamAgentAnswer(
   for (let turn = 0; turn <= turnLimit; turn += 1) {
     // The reader disconnected at the client deadline - stop the work, not
     // just the writes, or the loop burns model turns nobody will see.
+    // A reader who left is a cancellation, never an answer: without this the
+    // fallback below was saved to their conversation as Thingy's reply.
+    if (readerClosedStream(responseStream.signal)) throw new Error(READER_CLOSED);
     if (shouldStopWriting()) break;
     const streamAnswerDeltas = toolResults.length > 0;
     // A rolling breakpoint on the newest message's last block caches the
@@ -1786,6 +1789,7 @@ export async function handleStreamRequest(
       preferred_name: suppliedPreferredName || userProfile.preferred_name
     };
     let readerContext = readerContextPrompt(body.client_context, effectiveUserProfile);
+    let shareNote = '';
     const requestedConversationId = validConversationId(body.conversation_id || body.conversationId);
     const conversationId = requestedConversationId || crypto.randomUUID();
     // Branch anchor from 4.3 clients: the request_id of the turn this
@@ -1826,12 +1830,9 @@ export async function handleStreamRequest(
         const snapshot = await loadSharedConversationSnapshot(shareToken);
         if (snapshot) {
           history = sharedSnapshotHistory(snapshot.messages);
-          readerContext = [
-            readerContext,
-            'The earlier turns in the conversation context come from a conversation another reader shared a link to; this reader arrived fresh from that link and did not write them. Never say "as you asked earlier" about the seeded turns.'
-          ]
-            .filter(Boolean)
-            .join(' ');
+          shareNote =
+            'The earlier turns in the conversation context come from a conversation another reader shared a link to; this reader arrived fresh from that link and did not write them. Never say "as you asked earlier" about the seeded turns.';
+          readerContext = [readerContext, shareNote].filter(Boolean).join(' ');
           logEvent('info', 'share_continuation_started', {
             subscriber_hash: subscriberHash,
             request_id: requestId,
@@ -1888,7 +1889,9 @@ export async function handleStreamRequest(
         ...effectiveUserProfile,
         preferred_name: userMemory.preferred_name
       };
-      readerContext = readerContextPrompt(body.client_context, effectiveUserProfile);
+      readerContext = [readerContextPrompt(body.client_context, effectiveUserProfile), shareNote]
+        .filter(Boolean)
+        .join(' ');
     }
 
     await writeSse(stream, 'meta', {

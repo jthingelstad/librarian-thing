@@ -43,6 +43,8 @@ on:
 
 permissions:
   contents: read
+  # To read which push last deployed (Detect changes).
+  actions: read
   # OIDC deploy credentials - the job assumes WeeklyThingLibrarianDeployOidc
   # instead of using static access keys.
   id-token: write
@@ -130,6 +132,8 @@ jobs:
 
       - name: Detect changes
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -167,7 +171,13 @@ jobs:
 
           changed=""
           if [[ "${{ github.event_name }}" == "push" ]]; then
-            base="${{ github.event.before }}"
+            # The last push whose run finished, not the last push: a newer run
+            # cancels one still waiting, and a failed one deploys nothing, so
+            # what those pushes changed is this run's to build.
+            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?event=push&branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' || true)"
+            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base="${{ github.event.before }}"
+            fi
             if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
               base="HEAD~1"
               rerank_eval=true

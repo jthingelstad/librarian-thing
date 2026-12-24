@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadUserConversationSummaries } from '../dist/shared/conversation-store.mjs';
+import { loadUserConversationMessages, loadUserConversationSummaries } from '../dist/shared/conversation-store.mjs';
 import {
   artifactDynamoString,
   artifactJsonForStorage,
@@ -243,4 +243,34 @@ test('oversized artifacts are compacted without corrupting JSON', () => {
     artifact_json: artifactDynamoString(artifact)
   });
   assert.ok(turn.artifact);
+});
+
+test('a long conversation is read across DynamoDB pages, and a share only up to its time', async () => {
+  const turn = (n) => ({
+    conversation_id: { S: 'c1' },
+    request_id: { S: `r${n}` },
+    created_at: { S: `2026-06-06T01:00:0${n}.000Z` },
+    question: { S: `Q${n}` },
+    answer: { S: `A${n}` }
+  });
+  const asked = [];
+  const dynamodb = {
+    async send(command) {
+      asked.push(command.input);
+      return command.input.ExclusiveStartKey
+        ? { Items: [turn(1)] }
+        : { Items: [turn(3), turn(2)], LastEvaluatedKey: { pk: { S: 'p' }, sk: { S: 's' } } };
+    }
+  };
+  const read = { dynamodb, tableName: 't', subscriberHash: 'h', conversationId: 'c1' };
+  const messages = await loadUserConversationMessages(read);
+  assert.deepEqual(
+    messages.filter((m) => m.role === 'user').map((m) => m.content),
+    ['Q1', 'Q2', 'Q3']
+  );
+  assert.equal(asked.length, 2);
+  await loadUserConversationMessages({ ...read, createdUpTo: '2026-06-06T01:00:02.000Z' });
+  assert.match(asked[2].KeyConditionExpression, /BETWEEN/);
+  const last = asked[2].ExpressionAttributeValues[':last'].S;
+  assert.ok('turn#c1#2026-06-06T01:00:02.000Z#zz' < last && 'turn#c1#2026-06-06T01:00:02.001Z#a' > last);
 });
