@@ -550,6 +550,27 @@ class WriteTests(Library):
         self.assertIn('alt="A dock on a calm lake at dusk"', self.session.posts[LAKE]["content"])
         self.assertEqual(len(said["written"]), 2)
 
+    def test_a_post_already_filed_right_is_recorded_so_its_alt_can_follow(self):
+        self.conn.execute("DELETE FROM filings WHERE source_id = 'blog-100'")
+        self.conn.commit()
+        proposals = self._proposals()
+        proposal = next(p for p in proposals["categories"] if p["source_id"] == "blog-100")
+        self.assertEqual(proposal["picks"], ["Family"])
+        said = self.work.write(proposals)
+        self.assertIn("blog-100: nothing to add; recorded as filed", said["left"])
+        self.assertIn('alt="A dock on a calm lake at dusk"', self.session.posts[LAKE]["content"])
+        # Only the alt edit reaches micro.blog, and nothing counts as a category write.
+        sent = [p["replace"] for p in self.session.posted if p["url"] == LAKE]
+        self.assertEqual([list(change) for change in sent], [["content", "category"]])
+        events = [e for e in self.work.made.events if e["target"] == "blog-100"]
+        self.assertEqual(events, [])
+        blog_round.apply(self.conn, self.work.made)
+        row = self.conn.execute(
+            "SELECT categories, jamie_set, filed_by FROM filings WHERE source_id = 'blog-100'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ('["Family"]', 0, "librarian"))
+        self.assertNotIn("blog-100", self.work.unfiled(10))
+
     def test_an_alt_edit_keeps_the_posts_categories(self):
         self.work.write(self._proposals())
         self.assertEqual(self.session.posts[LAKE]["categories"], ["Family"])

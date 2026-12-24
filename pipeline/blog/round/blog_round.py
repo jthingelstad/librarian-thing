@@ -636,8 +636,15 @@ class Round:
             kinds[guards.slug(new["name"])] = new["kind"]
         target = guards.target_categories(live["categories"], picks, kinds)
         problem = guards.check_target(live["categories"], target)
-        if problem or guards.same_set(live["categories"], target):
-            said["left"].append(f"{source_id}: {problem or 'nothing to add'}")
+        if problem:
+            said["left"].append(f"{source_id}: {problem}")
+            return 0
+        if guards.same_set(live["categories"], target):
+            # Already filed right by whoever wrote it. Record that without a
+            # write, or it stays unfiled: its alt would wait forever and every
+            # round would label it again.
+            self._filing(source_id, post, categories=live["categories"])
+            said["left"].append(f"{source_id}: nothing to add; recorded as filed")
             return 0
         self.micropub.replace_categories(proposal["url"], target)
         back = self._read_back(proposal["url"], source_id)
