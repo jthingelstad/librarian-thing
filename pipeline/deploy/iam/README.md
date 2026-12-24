@@ -52,8 +52,18 @@ See `apps/librarian/infra/NATIVE-WEB.md` for release ordering and rollback.
   New roles must have the corresponding reviewed permissions boundary. The
   service role cannot remove boundaries, edit boundary policies, edit itself,
   or edit the OIDC role. Passing roles is restricted to the intended services.
-- `runtime-boundary.json` and `evaluation-boundary.json`: cap the application
-  roles at their existing runtime permissions. These policies are managed by
+- `runtime-boundary.json`: caps the Lambdas' role at its existing runtime
+  permissions. `evaluation-boundary.json` capped `BedrockEvaluationRole`,
+  which left the stack on 2026-12-24 (last used 2026-04-28, by a Bedrock
+  model evaluation job nothing in the repo starts). Its live managed policy
+  `WeeklyThingLibrarianEvaluationBoundary` and the three
+  `BedrockEvaluationRole*` statements in `cloudformation-iam.json` are kept
+  until that deploy has deleted the role (CloudFormation needs
+  `iam:DeleteRole` on it); an administrator removes them afterwards with
+  `setup-oidc.sh apply`. The runtime boundary still allows reads and writes
+  under `artifacts/dispatches/*` that the stack no longer grants; narrowing
+  it is the same administrator step (`setup-oidc.sh runtime-boundary`).
+  These policies are managed by
   an administrator, outside the application stack. New model permissions must
   be reflected here before a model rollout. The runtime boundary allows
   `secretsmanager:GetSecretValue` on `weekly-thing-librarian-runtime` only

@@ -121,10 +121,9 @@ def test_cloudformation_cannot_change_itself_or_remove_boundaries():
         "PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/WeeklyThingLibrarianRuntimeBoundary"
         in template
     )
-    assert (
-        "PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/WeeklyThingLibrarianEvaluationBoundary"
-        in template
-    )
+    # The Bedrock evaluation role left the stack on 2026-12-24 (last used
+    # 2026-04-28); the Lambdas' role is the only one the template makes.
+    assert template.count("Type: AWS::IAM::Role") == 1
 
 
 def test_retired_http_services_have_no_cloudformation_grants():
@@ -180,10 +179,7 @@ def test_template_runtime_permissions_fit_reviewed_boundaries():
     def items(value):
         return value if isinstance(value, list) else [value]
 
-    for logical, name in [
-        ("LibrarianFunctionRole", "runtime-boundary"),
-        ("BedrockEvaluationRole", "evaluation-boundary"),
-    ]:
+    for logical, name in [("LibrarianFunctionRole", "runtime-boundary")]:
         boundary = policy(name)["Statement"]
         for inline in template["Resources"][logical]["Properties"]["Policies"]:
             for statement in inline["PolicyDocument"]["Statement"]:
