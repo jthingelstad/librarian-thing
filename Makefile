@@ -51,6 +51,7 @@ librarian-corpora-upload:
 	$(PYTHON) pipeline/deploy/upload_reference_corpus.py
 	$(PYTHON) pipeline/deploy/upload_links_corpus.py
 	$(MAKE) librarian-keyword-index-upload
+	$(PYTHON) pipeline/deploy/pack_corpora.py
 
 # The uploaders read .env (load_dotenv), which a recipe cannot pass on, so
 # the build reads it too (the shell's values win, as with load_dotenv): an

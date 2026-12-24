@@ -399,6 +399,17 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.names[upload - 1], "Refresh AWS credentials (OIDC)")
         self.assertLess(upload, self.names.index("Upload Weekly Thing corpus + graph to S3"))
 
+    def test_corpora_are_packed_after_every_upload_and_before_the_deploy(self):
+        # A pack names the corpus version it was made from, and new containers
+        # read it: later than any upload, earlier than the Lambda deploy.
+        pack = self.names.index("Pack corpora for cold starts")
+        self.assertIn("pack_corpora.py", self.steps[pack]["run"])
+        self.assertEqual(self.steps[pack]["if"], "steps.changes.outputs.lambda == 'true'")
+        uploads = [i for i, name in enumerate(self.names) if name.startswith("Upload ")]
+        self.assertEqual(len(uploads), 6)
+        self.assertLess(max(uploads), pack)
+        self.assertLess(pack, self.names.index("Deploy Thingy Lambda"))
+
     def test_every_long_step_starts_with_a_fresh_aws_session(self):
         # The OIDC session lasts an hour; the 2026-11-01 Embed v4 switch lost
         # it 60 minutes in, a third of the way through the blog embed.

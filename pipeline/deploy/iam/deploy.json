@@ -19,6 +19,7 @@
         "arn:aws:s3:::weekly-thing-librarian/artifacts/reference_corpus.json",
         "arn:aws:s3:::weekly-thing-librarian/artifacts/links_corpus.json",
         "arn:aws:s3:::weekly-thing-librarian/artifacts/keyword_index.db",
+        "arn:aws:s3:::weekly-thing-librarian/artifacts/packs/*",
         "arn:aws:s3:::weekly-thing-librarian/artifacts/library.db"
       ]
     },

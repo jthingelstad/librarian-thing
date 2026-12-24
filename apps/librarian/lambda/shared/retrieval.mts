@@ -1,7 +1,7 @@
 import { InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
 import { RerankCommand } from '@aws-sdk/client-bedrock-agent-runtime';
 import type { RerankSource } from '@aws-sdk/client-bedrock-agent-runtime';
-import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { createWriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { readCorpusJson, singleFlight } from './corpus-loader.mjs';
+import { packBytes, packKey, readCorpusPack } from './corpus-pack.mjs';
 import {
   KEYWORD_INDEX_KINDS,
   keywordIndexStamp,
@@ -45,7 +46,7 @@ export interface CorpusChunk {
   linked_from_issues?: unknown;
   text?: string;
   summary?: string;
-  embedding?: number[] | Float64Array;
+  embedding?: number[] | Float64Array | Float32Array;
   age_label?: string;
   retrieval_reason?: string;
   retrieval_modes?: string[];
@@ -354,6 +355,29 @@ async function bodyToJson(body: unknown) {
   );
 }
 
+// A corpus from its pack when the pack was made from the corpus version now
+// live, and from the corpus JSON otherwise: no pack yet, a corpus uploaded
+// since, a pack that will not read. The JSON is always there, so the pack only
+// ever changes how long a cold container takes (corpus_loaded's format).
+async function readCorpus(bucket: string, key: string): Promise<{ corpus: Corpus; format: 'pack' | 'json' }> {
+  const packed = packKey(key);
+  if (packed) {
+    try {
+      const live = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      if (!live.VersionId) throw new Error('Corpus object has no version');
+      const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: packed }));
+      if (!response.Body || !response.ContentLength) throw new Error('Corpus pack body is empty');
+      const bytes = await packBytes(response.Body as AsyncIterable<Uint8Array>, response.ContentLength);
+      return { corpus: readCorpusPack(bytes, live.VersionId) as Corpus, format: 'pack' };
+    } catch (error) {
+      logEvent('warning', 'corpus_pack_unavailable', errorFields(error, { key: packed }));
+    }
+  }
+  const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  if (!response.Body) throw new Error('Corpus object body is empty');
+  return { corpus: (await bodyToJson(response.Body)) as Corpus, format: 'json' };
+}
+
 async function loadCorpusUnshared(kind = 'weekly_thing'): Promise<Corpus> {
   if (kind === 'blog') return loadBlogCorpus();
   if (kind === 'podcast') return loadPodcastCorpus();
@@ -364,9 +388,7 @@ async function loadCorpusUnshared(kind = 'weekly_thing'): Promise<Corpus> {
   const key = process.env.CORPUS_KEY || 'librarian/corpus.json';
   if (!bucket) throw new Error('CORPUS_BUCKET is required');
   const start = performance.now();
-  const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-  if (!response.Body) throw new Error('Corpus object body is empty');
-  const loaded = (await bodyToJson(response.Body)) as Corpus;
+  const { corpus: loaded, format } = await readCorpus(bucket, key);
   corpusCache = withReferenceRows(withCanonicalBlogUrls(loaded), await loadReferenceCorpus(), 'weekly_thing')!;
   sectionNamesCache = undefined;
   withBlogAppearances(blogCorpusCache, corpusCache);
@@ -376,6 +398,7 @@ async function loadCorpusUnshared(kind = 'weekly_thing'): Promise<Corpus> {
     scope: 'weekly_thing',
     bucket,
     key,
+    format,
     chunk_count: corpusCache.chunk_count || corpusCache.chunks?.length || 0,
     embedding_dimensions: corpusCache.embedding_dimensions,
     duration_ms: Math.round(performance.now() - start)
@@ -402,9 +425,7 @@ async function loadOptionalCorpus({
   }
   const start = performance.now();
   try {
-    const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-    if (!response.Body) throw new Error(`${kind} corpus object body is empty`);
-    const loaded = (await bodyToJson(response.Body)) as Corpus;
+    const { corpus: loaded, format } = await readCorpus(bucket, key);
     setCache(kind === 'blog' ? withBlogIdentity(loaded)! : loaded);
     sectionNamesCache = undefined;
     logEvent('info', 'corpus_loaded', {
@@ -412,6 +433,7 @@ async function loadOptionalCorpus({
       scope: kind,
       bucket,
       key,
+      format,
       chunk_count: loaded.chunk_count || loaded.chunks?.length || 0,
       embedding_dimensions: loaded.embedding_dimensions,
       duration_ms: Math.round(performance.now() - start)
