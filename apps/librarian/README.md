@@ -139,7 +139,7 @@ Settings are set in CloudFormation at deploy time. Credentials are not: they liv
 - `FASTMAIL_JMAP_TOKEN` — optional Fastmail JMAP token used to send Thingy magic-link login emails from `thingy@thingelstad.com`
 - `THINGY_TINYLYTICS_EMAIL_SITE_UID` — optional Tinylytics site UID override for email tracking pixels; defaults to Thingy's public site UID
 
-Public Thingy email sessions always require possession-based magic-link authentication before minting a token. There is no direct-session deploy flag. Session tokens last 30 days and slide (capped at 90 days from the original sign-in): every visit re-mints via `refresh_session`, which also re-verifies Buttondown entitlements when they near staleness (entitlements are trusted for nine days, independent of the session length) (a lapsed subscription gets 401 and must sign in again).
+Public Thingy email sessions always require possession-based magic-link authentication before minting a token. There is no direct-session deploy flag. Session tokens last 30 days and slide (capped at 90 days from the original sign-in): every visit re-mints via `refresh_session`, which also re-verifies Buttondown entitlements when they near staleness (entitlements are trusted for nine days, independent of the session length) (a lapsed subscription gets 401 and must sign in again). A refresh ends the session row it replaces, so the older token refreshes nothing afterwards and gets the same answer as a signed-out one (`tests/session-refresh.test.mjs`).
 
 ## Tools, matching, and evals
 
