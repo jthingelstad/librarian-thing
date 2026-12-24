@@ -529,6 +529,10 @@ export async function renameUserConversation({
   return await getUserConversationMetadata({ dynamodb, tableName, subscriberHash, conversationId: validId });
 }
 
+// Well past the longest answer the token cap allows in practice, and well
+// under DynamoDB's 400 KB a row: what the reader saw is what reloads.
+const ANSWER_STORED_CHARS = 60000;
+
 async function putTurn({
   dynamodb,
   tableName,
@@ -567,7 +571,7 @@ async function putTurn({
     scope: dynamoString(scope || 'all'),
     mode: dynamoString(mode || 'thingy'),
     question: dynamoString(String(question || '').slice(0, 4000)),
-    answer: dynamoString(String(answer || '').slice(0, 12000)),
+    answer: dynamoString(String(answer || '').slice(0, ANSWER_STORED_CHARS)),
     question_chars: dynamoNumber(String(question || '').length),
     answer_chars: dynamoNumber(String(answer || '').length),
     citation_count: dynamoNumber((citations || []).length),

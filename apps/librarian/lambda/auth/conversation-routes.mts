@@ -21,6 +21,7 @@ import {
   getShare,
   putShare,
   shareRowKey,
+  sharedConversationTitle,
   shareUrl,
   validShareToken
 } from '../shared/share-store.mjs';
@@ -309,6 +310,8 @@ export async function handleUserConversations(
       // Re-sharing keeps the URL and advances the cutoff; the plaintext
       // token lives only on the owner's conversation row for that reason.
       const existingToken = validShareToken((metadata as Record<string, unknown>).share_token);
+      // The marker as stored, which the update below must still find there.
+      const storedToken = String((metadata as Record<string, unknown>).share_token || '');
       const token = existingToken || generateShareToken();
       const now = new Date();
       const sharedUpTo = now.toISOString();
@@ -316,31 +319,72 @@ export async function handleUserConversations(
         ? String((metadata as Record<string, unknown>).shared_at || sharedUpTo)
         : sharedUpTo;
       const expiresAt = await putShare({ token, subscriberHash, conversationId, sharedUpTo, now });
-      await dynamodb.send(
-        new UpdateItemCommand({
-          TableName: tableName,
-          Key: {
-            pk: conversationDynamoString(userConversationPk(subscriberHash)),
-            sk: conversationDynamoString(conversationSk(conversationId))
-          },
-          ConditionExpression: 'attribute_exists(pk)',
-          UpdateExpression:
-            'SET #share_token = :share_token, #shared_at = :shared_at, #shared_up_to = :shared_up_to, #ttl_floor = :expires, #ttl = :expires',
-          ExpressionAttributeNames: {
-            '#share_token': 'share_token',
-            '#shared_at': 'shared_at',
-            '#shared_up_to': 'shared_up_to',
-            '#ttl_floor': 'ttl_floor',
-            '#ttl': 'ttl'
-          },
-          ExpressionAttributeValues: {
-            ':share_token': conversationDynamoString(token),
-            ':shared_at': conversationDynamoString(sharedAt),
-            ':shared_up_to': conversationDynamoString(sharedUpTo),
-            ':expires': { N: String(expiresAt) }
+      const pinned = await dynamodb
+        .send(
+          new UpdateItemCommand({
+            TableName: tableName,
+            Key: {
+              pk: conversationDynamoString(userConversationPk(subscriberHash)),
+              sk: conversationDynamoString(conversationSk(conversationId))
+            },
+            // Two shares at once: only one link may be the conversation's, or
+            // the other would work with nothing left to revoke it by.
+            ConditionExpression: storedToken
+              ? 'attribute_exists(pk) AND #share_token = :stored_token'
+              : 'attribute_exists(pk) AND attribute_not_exists(#share_token)',
+            UpdateExpression:
+              'SET #share_token = :share_token, #shared_at = :shared_at, #shared_up_to = :shared_up_to, #ttl_floor = :expires, #ttl = :expires',
+            ExpressionAttributeNames: {
+              '#share_token': 'share_token',
+              '#shared_at': 'shared_at',
+              '#shared_up_to': 'shared_up_to',
+              '#ttl_floor': 'ttl_floor',
+              '#ttl': 'ttl'
+            },
+            ExpressionAttributeValues: {
+              ':share_token': conversationDynamoString(token),
+              ':shared_at': conversationDynamoString(sharedAt),
+              ':shared_up_to': conversationDynamoString(sharedUpTo),
+              ':expires': { N: String(expiresAt) },
+              ...(storedToken ? { ':stored_token': conversationDynamoString(storedToken) } : {})
+            }
+          })
+        )
+        .then(
+          () => true,
+          (error: unknown) => {
+            if (error instanceof Error && error.name === 'ConditionalCheckFailedException') return false;
+            throw error;
           }
-        })
-      );
+        );
+      if (!pinned) {
+        await deleteShare(token);
+        const current = (await getUserConversationMetadata({
+          dynamodb,
+          tableName,
+          subscriberHash,
+          conversationId
+        })) as Record<string, unknown> | null;
+        if (!current) return jsonResponse(404, { error: 'Conversation not found.' }, event);
+        const winner = validShareToken(current.share_token);
+        if (!winner) {
+          return jsonResponse(409, { error: 'This conversation just changed. Try sharing it again.' }, event);
+        }
+        // The other share, moments ago, covers the same conversation.
+        return jsonResponse(
+          200,
+          {
+            share: {
+              token: winner,
+              url: shareUrl(winner),
+              shared_at: String(current.shared_at || sharedAt),
+              shared_up_to: String(current.shared_up_to || sharedUpTo),
+              expires_at: new Date(expiresAt * 1000).toISOString()
+            }
+          },
+          event
+        );
+      }
       await restampConversationTtl(tableName, subscriberHash, conversationId, expiresAt);
       // Log the minted BASE (never the token): the /signin/c/<token>
       // regression shipped invisibly because nothing recorded what URL
@@ -534,7 +578,7 @@ export async function handleSharedConversationView(
       200,
       {
         conversation: {
-          title: String(result.conversation?.title || 'A Thingy conversation'),
+          title: sharedConversationTitle(result.conversation, messages, share.sharedUpTo),
           created_at: String(result.conversation?.created_at || ''),
           shared_at: share.createdAt,
           shared_up_to: share.sharedUpTo,

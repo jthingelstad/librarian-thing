@@ -5,6 +5,11 @@ import { dynamodb, s3 } from './aws-clients.mjs';
 import { errorFields, logEvent } from './logging.mjs';
 import { dynamoNumber, dynamoString, fromDynamoAttr } from './user-conversations.mjs';
 
+// Where a reader's welcome set is kept (welcome-store.mts writes it).
+export function welcomeRowKey(subscriberHash: string) {
+  return { pk: { S: `welcome#${subscriberHash}` }, sk: { S: 'welcome' } };
+}
+
 const PROFILE_DELETION_SK = 'profile-deleted';
 const EMAIL_HASH_INDEX = 'EmailHashIndex';
 const SUBSCRIBER_HASH_INDEX = 'SubscriberHashIndex';
@@ -195,6 +200,10 @@ export async function deleteThingyProfile(sub: unknown) {
     if (!key || sameKey(key, markerKey)) continue;
     keyed.set(`${key.pk.S}\0${key.sk.S}`, key);
   }
+  // The greeting written from the reader's chats has a partition of its own,
+  // which neither query above reaches.
+  const welcome = welcomeRowKey(String(sub));
+  keyed.set(`${welcome.pk.S}\0${welcome.sk.S}`, welcome);
   const deletedArtifacts = await deleteDispatchArtifacts(userItems);
   const deletedItems = await batchDeleteKeys(tableName, Array.from(keyed.values()));
   await dynamodb.send(

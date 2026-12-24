@@ -185,12 +185,14 @@ test('deleteThingyProfile deletes Thingy-local rows, artifacts, and writes a mar
   try {
     const result = await deleteThingyProfile('subscriber-hash');
     assert.equal(result.ok, true);
-    assert.equal(result.deleted_items, 4);
+    assert.equal(result.deleted_items, 5);
     assert.equal(result.deleted_artifacts, 1);
 
     const batch = dynamoCalls.find((call) => call.name === 'BatchWriteItemCommand');
     const deletes = batch.input.RequestItems['thingy-test-table'].map((request) => request.DeleteRequest.Key);
-    assert.equal(deletes.length, 4);
+    assert.equal(deletes.length, 5);
+    // The greeting written from the reader's own chats goes too.
+    assert.ok(deletes.some((key) => key.pk.S === 'welcome#subscriber-hash' && key.sk.S === 'welcome'));
     assert.equal(
       deletes.some((key) => key.sk.S === 'profile-deleted'),
       false

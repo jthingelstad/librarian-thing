@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { DeleteItemCommand, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { dynamodb } from './aws-clients.mjs';
 import { magicLinkBaseUrl } from './magic-link.mjs';
-import { dynamoNumber, dynamoString, fromDynamoAttr } from './user-conversations.mjs';
+import { conversationTitle, dynamoNumber, dynamoString, fromDynamoAttr } from './user-conversations.mjs';
 import { getUserConversation } from './conversation-store.mjs';
 
 // Share links pin content for a year: a link dropped in a newsletter must
@@ -123,6 +123,21 @@ export function shareRowKey(token: string) {
   return { pk: { S: sharePk(shareTokenHash(token)) }, sk: { S: 'share' } };
 }
 
+// A conversation's title is rewritten as it goes on, so once it has turns the
+// share does not cover, the title may describe those. Then the shared page is
+// titled by its own first question, unless the owner named the conversation.
+export function sharedConversationTitle(
+  conversation: Record<string, unknown> | null | undefined,
+  messages: Array<{ role?: unknown; content?: unknown }>,
+  sharedUpTo: string
+) {
+  const title = String(conversation?.title || '');
+  const wentOn = String(conversation?.last_message_at || '') > sharedUpTo;
+  if (title && (!wentOn || conversation?.title_source === 'user')) return title;
+  const question = messages.find((message) => message.role === 'user')?.content;
+  return question ? conversationTitle(question) : 'A Thingy conversation';
+}
+
 // The share snapshot both surfaces use: the /share/{token} public view
 // and /chat's share_token continuation seeding. Honors sharedUpTo (turns
 // shared later than the pin stay private) and the active-branch rule.
@@ -168,7 +183,7 @@ export async function loadSharedConversationSnapshot(
     );
   return {
     share,
-    title: String(result.conversation?.title || 'A Thingy conversation'),
+    title: sharedConversationTitle(result.conversation, messages, share.sharedUpTo),
     createdAt: String(result.conversation?.created_at || ''),
     messages
   };
