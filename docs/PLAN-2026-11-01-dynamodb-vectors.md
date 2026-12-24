@@ -5,7 +5,9 @@ Nothing in it was built. It moves the vectors to change memory and cold
 start, not answers (the index at best matched the exact scan), and no one
 has seen a memory, latency or concurrency problem it would fix. Reopen it,
 or the smaller fix (the vectors as compact binary files beside the corpora,
-still scanned exactly in memory), only for an observed problem. The
+still scanned exactly in memory), only for an observed problem. (That
+smaller fix was built on 2026-12-24, for a cold start of 17 to 23 seconds:
+`pipeline/deploy/pack_corpora.py`. The table stays parked.) The
 bake-off's tables are deleted. What follows is kept as the record.
 
 Jamie, 2026-11-01: "I think DynamoDB vector index is going to be the way to

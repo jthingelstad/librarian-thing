@@ -261,6 +261,8 @@ Resources:
                   - !Sub arn:aws:s3:::${CorpusBucket}/${ReferenceCorpusKey}
                   - !Sub arn:aws:s3:::${CorpusBucket}/${LinksCorpusKey}
                   - !Sub arn:aws:s3:::${CorpusBucket}/${KeywordIndexKey}
+                  # The corpora packed for a fast cold start (pack_corpora.py).
+                  - !Sub arn:aws:s3:::${CorpusBucket}/artifacts/packs/*
               # Dispatch was removed 2026-08 and nothing reads or writes its
               # artifacts. Profile deletion still deletes the artifact a
               # historical dispatch row names (shared/profile-deletion.mts),

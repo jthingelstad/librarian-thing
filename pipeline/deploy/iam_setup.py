@@ -131,6 +131,21 @@ def simulate(session: boto3.Session) -> None:
             False,
             {},
         ),
+        # The packed corpora (2026-12-24), the same way.
+        *[
+            (
+                role,
+                action,
+                "arn:aws:s3:::weekly-thing-librarian/artifacts/packs/corpus.pack",
+                allowed,
+                {},
+            )
+            for role, action, allowed in (
+                ("deploy", "s3:PutObject", True),
+                ("runtime-boundary", "s3:GetObject", True),
+                ("runtime-boundary", "s3:PutObject", False),
+            )
+        ],
         # Dispatch left in 2026-08. The Lambdas only delete the artifact a
         # historical dispatch row names (profile deletion), and call Cohere
         # alone on Bedrock: Claude runs on the Anthropic API (2026-12-24).

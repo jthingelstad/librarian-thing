@@ -609,6 +609,8 @@ def upload_librarian_corpora(args: argparse.Namespace, bucket: str) -> None:
             str(index_dir),
         ]
     )
+    # Last: a pack names the corpus version it was made from.
+    run([sys.executable, "pipeline/deploy/pack_corpora.py", "--bucket", bucket])
 
 
 def main() -> int:

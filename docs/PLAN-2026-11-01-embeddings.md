@@ -392,7 +392,8 @@ direct 0.97 → 0.96.
   `PLAN-2026-11-01-dynamodb-vectors.md` has the bake-off
   and the steps. Embeddings are about 80% of the 675 MB of corpus JSON and
   are held as float64; if that ever shows as a problem, compact binary
-  vector files beside the corpora are the small fix.
+  vector files beside the corpora are the small fix. (Built 2026-12-24 for
+  the cold start: `pipeline/deploy/pack_corpora.py`.)
 - **OpenAI embeddings,** one eval run if Jamie wants the comparison. Its key
   must reach the run without passing through an agent.
 
