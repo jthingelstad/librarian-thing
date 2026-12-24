@@ -118,3 +118,26 @@ test('keeps prose that legitimately contains snake_case identifiers', () => {
   const raw = 'Jamie renamed the field to issue_number in the corpus schema and wrote about why.';
   assert.equal(sanitizeAnswerProse(raw), raw);
 });
+
+test('a bare address becomes a link that opens, whatever stands round it', () => {
+  const go = 'https://en.wikipedia.org/wiki/Go_(game)';
+  const cases = [
+    [`See ${go} today.`, `See [en.wikipedia.org/wiki/Go_(game)](${go}) today.`],
+    [`Go (${go}).`, `Go ([en.wikipedia.org/wiki/Go_(game)](${go})).`],
+    ['**https://example.com/a**', '**[example.com/a](https://example.com/a)**'],
+    ['<https://example.com/a>', '[example.com/a](https://example.com/a)'],
+    ['(see https://example.com/a) ok', '(see [example.com/a](https://example.com/a)) ok']
+  ];
+  for (const [given, want] of cases) assert.equal(sanitizeAnswerProse(given), want);
+});
+
+test('an address already in a link, or in code, is left as written', () => {
+  for (const text of [
+    '[https://example.com/a](https://example.com/a) says so.',
+    '[Go](https://en.wikipedia.org/wiki/Go_(game)).',
+    '[Go](https://example.com/a "https://example.com/b")',
+    'Run `curl https://example.com/a` first.'
+  ]) {
+    assert.equal(sanitizeAnswerProse(text), text);
+  }
+});

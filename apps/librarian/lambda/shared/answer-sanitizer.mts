@@ -1,6 +1,10 @@
 const WT_ARCHIVE_URL_RE = /(?<!\]\()https?:\/\/weekly\.thingelstad\.com\/archive\/(\d+)\/?/gi;
 const WT_ARCHIVE_PATH_RE = /(?<![A-Za-z0-9(])`?\/archive\/(\d+)\/`?/gi;
-const RAW_URL_RE = /(?<!\]\()https?:\/\/[^\s<>)]+/gi;
+// A bare address, with the parentheses it opens itself (a Wikipedia title)
+// and any angle brackets round it. The first two arms match what is already a
+// markdown link (its label may be a photo), or code, so an address inside one is left as it is.
+const RAW_URL_RE =
+  /\[(?:[^[\]\n]|\[[^\]\n]*\])*\]\((?:[^()\s]|\([^()\s]*\))*[^)\n]*\)|`[^`\n]*`|<?(https?:\/\/(?:[^\s<>()[\]"`]|\([^\s<>()[\]"`]*\))+)>?/gi;
 const PROCESS_NARRATION_RE =
   /\b(?:let me\s+(?:pull|look|search|check|find|tell|dig|synthesize|compile|assemble|gather|summarize|write up|put(?:\s+this)?\s+together)|i(?: have|(?:'|’)ve got) (?:everything|what) i need|i have enough(?:\s+to\b)?|i found enough|i can now answer|(?:now\s+)?i (?:now )?have a (?:good|clear|full|complete|solid|rich) (?:picture|sense|view)|i(?:'|’)ll\s+(?:pull|look|search|check|find|dig|compile|assemble))\b/i;
 // Internal tool names (snake_case) narrated as subjects - "The quote_search
@@ -56,9 +60,10 @@ export function sanitizeAnswerProse(answer: unknown) {
     // prompts tell the agent to cite blog/podcast sources "by title and
     // link"; deleting the link whenever the model skipped markdown syntax
     // silently broke that instruction.
-    .replace(RAW_URL_RE, (match) => {
-      const trailing = match.match(/[.,;:!?]+$/)?.[0] || '';
-      const url = trailing ? match.slice(0, -trailing.length) : match;
+    .replace(RAW_URL_RE, (match, bare: string | undefined) => {
+      if (!bare) return match;
+      const trailing = bare.match(/[.,;:!?*_'\u2019\u201d]+$/)?.[0] || '';
+      const url = trailing ? bare.slice(0, -trailing.length) : bare;
       if (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(url)) return match;
       const display = url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
       const label = display.length > 60 ? `${display.slice(0, 57)}...` : display;
