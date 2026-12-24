@@ -786,7 +786,7 @@
   {
     "toolSpec": {
       "name": "quote_search",
-      "description": "Exact substring search across reconstructed source text in the active archive scope. Use to verify whether a specific phrase, name, or product actually appears in Weekly Thing, blog posts, or podcast episodes. Do not infer exact coverage from related search_archive hits. URLs in results are citation metadata for the app; do not quote or narrate raw URLs/paths in the answer. voice=jamie finds only phrases in Jamie's own words, never words Jamie quoted.",
+      "description": "Exact substring search across reconstructed source text in the active archive scope. Use to verify whether a specific phrase, name, or product actually appears in Weekly Thing, blog posts, or podcast episodes. It also matches inside longer words (Otto in bottom), so read the passages before counting a short name. Do not infer exact coverage from related search_archive hits. URLs in results are citation metadata for the app; do not quote or narrate raw URLs/paths in the answer. voice=jamie finds only phrases in Jamie's own words, never words Jamie quoted.",
       "inputSchema": {
         "json": {
           "type": "object",

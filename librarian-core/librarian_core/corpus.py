@@ -16,6 +16,7 @@ import json
 import re
 import time
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date as _date
 from datetime import datetime, timedelta, timezone
@@ -203,7 +204,30 @@ def read_issue(path: Path) -> tuple[dict[str, Any], str]:
         raise RuntimeError(f"{path} is missing YAML front matter")
     metadata = yaml.safe_load(match.group(1)) or {}
     body = GENERATED_NOTICE_RE.sub("", text[match.end() :]).strip()
-    return metadata, body
+    return metadata, without_issue_tags(body)
+
+
+# WT Builder tags every outbound link an issue prints, from WT357
+# (wt-builder src/shared/outbound.ts). The tags say which issue was clicked,
+# not where the link goes, and the front matter's links have none, so with
+# them every pick was two links.
+_TAGGED_URL_RE = re.compile(r"https?://[^\s<>\"')\]]*utm_campaign=weekly-thing-[^\s<>\"')\]]*")
+_ISSUE_TAG_RE = re.compile(
+    r"^(?:ref=weekly-thing-|utm_source=weekly-thing|utm_medium=|utm_campaign=weekly-thing-)"
+)
+
+
+def without_issue_tags(text: str) -> str:
+    """``text`` with WT Builder's click tags taken off its links."""
+
+    def clean(match: re.Match[str]) -> str:
+        url, hash_mark, fragment = match.group(0).partition("#")
+        base, _, query = url.partition("?")
+        joiner = "&amp;" if "&amp;" in query else "&"
+        kept = [part for part in query.split(joiner) if not _ISSUE_TAG_RE.match(part)]
+        return base + ("?" + joiner.join(kept) if kept else "") + hash_mark + fragment
+
+    return _TAGGED_URL_RE.sub(clean, text)
 
 
 # Thingy's bylined blocks (Echoes, Membership) are framed by WT Builder as
@@ -552,7 +576,7 @@ def extract_images(text: str) -> list[dict[str, str]]:
     for tag in _MEDIA_IMG_TAG_RE.findall(text or ""):
         url = _img_attr(tag, "src")
         if url:
-            out.append({"url": url, "alt": _img_attr(tag, "alt")})
+            out.append({"url": url, "alt": html.unescape(_img_attr(tag, "alt"))})
     for link in markdown_links(text or ""):
         if link.kind == "image":
             out.append({"url": link.url, "alt": " ".join(link.label.split())})
@@ -630,10 +654,11 @@ def _context_text(line: str) -> str:
 
 
 def _media_context(text: str, url: str, max_chars: int = 240) -> str:
-    """The prose nearest an image: the first line after the tag with words
-    in it (issue captions follow images), falling back to the line before.
-    An image line or a line of markup alone ("<br clear="all">",
-    "</audio></p>") is passed over."""
+    """The prose an image belongs to. A cover or a weekly photo has its
+    caption below it. A Journal photo, like most images in a post, closes
+    what it illustrates: when a heading, a rule, another entry or nothing
+    follows, the words are above. An image line or a line of markup alone
+    ("<br clear="all">", "</audio></p>") is passed over."""
     lines = (text or "").split("\n")
     index = next(
         (
@@ -646,19 +671,24 @@ def _media_context(text: str, url: str, max_chars: int = 240) -> str:
     if index is None:
         return ""
 
-    def prose(line: str) -> str:
-        clean = line.strip()
-        if not clean or "<img" in clean or clean.startswith("![") or clean == "---":
-            return ""
-        return _context_text(clean)
+    def nearest(candidates: Iterable[str]) -> tuple[str, str]:
+        """(the first line with words, as prose; the line as written). A
+        rule ends the search."""
+        for line in candidates:
+            clean = line.strip()
+            if clean == "---":
+                break
+            if not clean or "<img" in clean or clean.startswith("!["):
+                continue
+            if found := _context_text(clean):
+                return found[:max_chars], clean
+        return "", ""
 
-    for line in lines[index + 1 :]:
-        if found := prose(line):
-            return found[:max_chars]
-    for line in reversed(lines[:index]):
-        if found := prose(line):
-            return found[:max_chars]
-    return ""
+    below, line_below = nearest(lines[index + 1 :])
+    above, line_above = nearest(reversed(lines[:index]))
+    if below and not line_below.startswith("#") and not _JOURNAL_ENTRY_LINK_RE.match(line_below):
+        return below
+    return above or below
 
 
 def annotate_media_descriptions(corpus: dict[str, Any], sidecar_path: Path) -> int:
@@ -807,21 +837,51 @@ _LINK_LINE_RE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?\[[^\]\n]*\]\([^)\s]+\)(?:\*\*)?(?:[ \t]+[\w.-]+\.\w+)?[ \t]*$",
     re.M,
 )
+# The family's own words in a post of Jamie's, under their names:
+# "**Mazie**: ..." or "**Mazie**" on its own line, to the end of the paragraph.
+_FAMILY_SAYS_RE = re.compile(r"^\*\*(?:Tammy|Mazie|Tyler)\*\*(?::.*|[ \t]*$)(?:\n.*\S.*)*", re.M)
+# An interview: Jamie asks in bold ("**Q: ...**"), and the lines after a
+# question are the guest's, until a rule closes the interview.
+_INTERVIEW_QUESTION_RE = re.compile(r"^\*\*Q: .*$", re.M)
+_RULE_LINE_RE = re.compile(r"^---[ \t]*$", re.M)
+_INTERVIEW_ANSWER_RE = re.compile(r"^(?!\*\*Q: ).*\S.*$", re.M)
 # A Briefly headline: "{commentary} → **[Title](url)**".
 _BOLD_LINK_RE = re.compile(r"\*\*\[[^\]\n]*\]\([^)\s]+\)\*\*")
 # A list item's line: its first link is the item's own (QA3 F10).
 _LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+.*$", re.M)
 
 
-def voice_spans(text: str, family: str | None = None) -> list[dict[str, Any]]:
+def interview_open(passages: list[str]) -> bool:
+    """Whether an interview is still going after these passages of a text."""
+    text = "\n".join(passages)
+    asked = [m.end() for m in _INTERVIEW_QUESTION_RE.finditer(text)]
+    return bool(asked) and not _RULE_LINE_RE.search(text, asked[-1])
+
+
+def voice_spans(
+    text: str, family: str | None = None, *, mid_interview: bool = False
+) -> list[dict[str, Any]]:
     """``[{voice, start, end}]`` covering ``text`` end to end: ``jamie``,
     ``quoted`` or ``link``. A run of whitespace between two marks joins the
-    span before it, so consecutive quoted lines are one span."""
+    span before it, so consecutive quoted lines are one span. A passage cut
+    from the middle of an interview (``mid_interview``) opens in the guest's
+    words, before any question of its own."""
     if not text:
         return []
     if family in QUOTED_FAMILIES:
         return [{"voice": "quoted", "start": 0, "end": len(text)}]
     marks = [(m.start(), m.end(), "quoted") for m in _BLOCKQUOTE_LINE_RE.finditer(text)]
+    marks += [(m.start(), m.end(), "quoted") for m in _FAMILY_SAYS_RE.finditer(text)]
+    first = _INTERVIEW_QUESTION_RE.search(text)
+    if first or mid_interview:
+        answers_from = 0 if mid_interview or first is None else first.end()
+        end = _RULE_LINE_RE.search(text, answers_from)
+        marks += [
+            (m.start(), m.end(), "quoted")
+            for m in _INTERVIEW_ANSWER_RE.finditer(
+                text, answers_from, end.start() if end else len(text)
+            )
+        ]
     if family in LINK_FAMILIES:
         marks += [(m.start(), m.end(), "link") for m in _LINK_LINE_RE.finditer(text)]
         marks += [(m.start(), m.end(), "link") for m in _BOLD_LINK_RE.finditer(text)]
@@ -1892,7 +1952,11 @@ def build_corpus(
                         "section": section,
                         "section_family": family,
                         "text": chunk_text,
-                        "spans": voice_spans(chunk_text, family),
+                        "spans": voice_spans(
+                            chunk_text,
+                            family,
+                            mid_interview=interview_open(chunk_texts[:index]),
+                        ),
                         "word_count": len(words(chunk_text)),
                         "content_kind": content_kind(section, family),
                         # The passage's own clusters; the issue's stay on
@@ -3392,7 +3456,8 @@ def _blog_source_chunks(
         }
     )
     chunks: list[dict[str, Any]] = []
-    for index, chunk_text in enumerate(chunk_section(post_input["embed_text"], max_chars=budget)):
+    chunk_texts = chunk_section(post_input["embed_text"], max_chars=budget)
+    for index, chunk_text in enumerate(chunk_texts):
         # Content-deterministic id (text hash suffix): when a post's body is
         # edited in place (alt-text inlined, de-wrap, typo fix) without
         # changing its chunk count, the id still changes, so the
@@ -3413,7 +3478,7 @@ def _blog_source_chunks(
             "url": post_input["url"],
             "section": section,
             "text": chunk_text,
-            "spans": voice_spans(chunk_text),
+            "spans": voice_spans(chunk_text, mid_interview=interview_open(chunk_texts[:index])),
             "word_count": len(words(chunk_text)),
             "content_kind": "blog",
             "topics": chunk_topics(subject, chunk_text),
