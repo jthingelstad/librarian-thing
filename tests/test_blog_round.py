@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
 from librarian_core.library import absorb_tree, connect, reindex
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -754,6 +755,36 @@ class WriteTests(Library):
         self.work.write(dict(proposals, alt=[]))
         self.assertEqual(self.session.posts[COFFEE]["categories"], ["North Shore 2026", "Coffee"])
         self.assertEqual([row["name"] for row in self.work.made.categories], ["North Shore 2026"])
+
+    def _unanswered(self, *, landed: bool):
+        """The next write times out; ``landed`` says whether it was made."""
+        send = self.session.post
+
+        def post(*args, **kwargs):
+            if landed:
+                send(*args, **kwargs)
+            raise requests.Timeout("read timed out")
+
+        return mock.patch.object(self.session, "post", post)
+
+    def test_a_write_that_landed_without_an_answer_is_the_librarians(self):
+        with self._unanswered(landed=True):
+            said = self.work.write(dict(self._proposals(), alt=[]))
+        self.assertEqual(self.session.posts[COFFEE]["categories"], ["Coffee"])
+        self.assertTrue(any(line.startswith("blog-200") for line in said["written"]))
+        (row,) = [r for r in self.work.made.filings if r["source_id"] == "blog-200"]
+        self.assertEqual((json.loads(row["categories"]), row["jamie_set"]), (["Coffee"], 0))
+
+    def test_a_write_that_never_landed_records_nothing(self):
+        with self._unanswered(landed=False):
+            said = self.work.write(dict(self._proposals(), alt=[]))
+        self.assertTrue(any("did not take the write" in line for line in said["left"]))
+        self.assertEqual([r for r in self.work.made.filings if r["source_id"] == "blog-200"], [])
+
+    def test_a_dropped_connection_is_a_micropub_error(self):
+        with mock.patch.object(self.session, "get", side_effect=requests.ConnectionError("x")):
+            with self.assertRaises(MicropubError):
+                self.work.write(dict(self._proposals(), alt=[]))
 
     def test_the_pace_cap_stops_and_asks_jamie(self):
         proposals = self._proposals()

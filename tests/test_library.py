@@ -5,10 +5,11 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -476,6 +477,57 @@ class FingerprintTests(unittest.TestCase):
         (self.tree / "weekly" / "archive" / "354.md").unlink()
         absorb_tree(self.conn, self.tree)
         self.assertFalse((issues / "354").exists())
+
+
+class PartialPullTests(unittest.TestCase):
+    """One source that fails must not keep the others out."""
+
+    def setUp(self):
+        self.library = _load("library_cli_for_pull", ROOT / "pipeline" / "library" / "library.py")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tree = Path(self._tmp.name)
+        (self.tree / ".library.json").write_text("{}")
+        self.absorb = mock.Mock(return_value={})
+        self.failing: set[str] = set()
+        for name, value in {
+            "_library": mock.MagicMock(),
+            "absorb_tree": self.absorb,
+            "reindex": mock.Mock(return_value={}),
+            "write_readers": mock.Mock(),
+            "cmd_download": mock.Mock(return_value=0),
+            "cmd_export": mock.Mock(return_value=0),
+            "cmd_upload": mock.Mock(return_value=0),
+            "pull_weekly": lambda *a: self._answer("weekly"),
+            "pull_another": lambda *a: self._answer("another"),
+            "_run": lambda argv, tree: self._answer(argv[1]),
+        }.items():
+            patch = mock.patch.object(self.library, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _answer(self, name):
+        if any(word in name for word in self.failing):
+            raise subprocess.CalledProcessError(1, [name])
+
+    def _round(self, *only):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return self.library.cmd_round(self.tree, list(only), None)
+
+    def test_the_sources_that_answered_are_absorbed_and_uploaded(self):
+        self.failing = {"ingest_blog"}
+        self.assertEqual(self._round("blog", "weekly", "another"), self.library.PARTIAL)
+        self.assertEqual(self.absorb.call_args.kwargs["origins"], {"weekly", "another"})
+        self.library.cmd_upload.assert_called_once()
+
+    def test_a_round_with_nothing_pulled_uploads_nothing(self):
+        self.failing = {"weekly"}
+        with self.assertRaises(self.library.SourcesFailed):
+            self._round("weekly")
+        self.library.cmd_upload.assert_not_called()
+
+    def test_a_whole_round_is_still_zero(self):
+        self.assertEqual(self._round("blog", "weekly"), 0)
 
 
 class StaleTests(unittest.TestCase):

@@ -164,6 +164,52 @@ function dynamoStringList(values: readonly unknown[] = [], limit = 12, chars = 8
   return dynamoList(boundedList(values, limit, chars), dynamoString);
 }
 
+/** A conversation's stored turns, newest first, up to `limit`. DynamoDB ends
+ * a page at 1 MB, and a turn carries its tool trace, so a long conversation
+ * takes several. `createdUpTo` leaves out the turns made after it. */
+async function queryTurns({
+  dynamodb,
+  tableName,
+  subscriberHash,
+  conversationId,
+  limit,
+  createdUpTo = ''
+}: {
+  dynamodb: DynamoDBClient;
+  tableName?: string;
+  subscriberHash?: unknown;
+  conversationId: string;
+  limit: number;
+  createdUpTo?: string;
+}) {
+  const prefix = turnSkPrefix(conversationId);
+  const items: Record<string, AttributeValue>[] = [];
+  let startKey: Record<string, AttributeValue> | undefined;
+  do {
+    const response: QueryCommandOutput = await dynamodb.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: createdUpTo
+          ? '#pk = :pk AND #sk BETWEEN :prefix AND :last'
+          : '#pk = :pk AND begins_with(#sk, :prefix)',
+        ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
+        ExpressionAttributeValues: {
+          ':pk': dynamoString(userConversationPk(subscriberHash)),
+          ':prefix': dynamoString(prefix),
+          // "$" sorts just after the "#" that ends the time in the key.
+          ...(createdUpTo ? { ':last': dynamoString(`${prefix}${createdUpTo}$`) } : {})
+        },
+        ScanIndexForward: false,
+        Limit: limit - items.length,
+        ...(startKey ? { ExclusiveStartKey: startKey } : {})
+      })
+    );
+    items.push(...(response.Items || []));
+    startKey = response.LastEvaluatedKey;
+  } while (startKey && items.length < limit);
+  return items.map(conversationTurnFromItem);
+}
+
 export async function loadUserConversationHistory({
   dynamodb,
   tableName,
@@ -180,22 +226,9 @@ export async function loadUserConversationHistory({
   // becomes the 'root' sentinel) so it never falls back to the linear chain.
   if (String(parentRequestId || '') === 'root') return [];
   try {
-    const response = await dynamodb.send(
-      new QueryCommand({
-        TableName: tableName,
-        KeyConditionExpression: '#pk = :pk AND begins_with(#sk, :prefix)',
-        ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
-        ExpressionAttributeValues: {
-          ':pk': dynamoString(userConversationPk(subscriberHash)),
-          ':prefix': dynamoString(turnSkPrefix(validId))
-        },
-        ScanIndexForward: false,
-        // Enough raw turns to reconstruct a chain even in a branchy
-        // conversation; historyFromTurns re-bounds to the prompt budget.
-        Limit: 48
-      })
-    );
-    const turns = (response.Items || []).map(conversationTurnFromItem);
+    // Enough raw turns to reconstruct a chain even in a branchy
+    // conversation; historyFromTurns re-bounds to the prompt budget.
+    const turns = await queryTurns({ dynamodb, tableName, subscriberHash, conversationId: validId, limit: 48 });
     const anchor = String(parentRequestId || '');
     let chain = activeChainTurns(turns);
     if (anchor && turns.some((turn) => String(turn.request_id || '') === anchor)) {
@@ -381,22 +414,16 @@ export async function loadUserConversationMessages({
 }: LoadMessagesInput) {
   const validId = validConversationId(conversationId);
   if (!tableReady({ tableName, subscriberHash }) || !validId) return [];
-  const response = await dynamodb.send(
-    new QueryCommand({
-      TableName: tableName,
-      KeyConditionExpression: '#pk = :pk AND begins_with(#sk, :prefix)',
-      ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
-      ExpressionAttributeValues: {
-        ':pk': dynamoString(userConversationPk(subscriberHash)),
-        ':prefix': dynamoString(turnSkPrefix(validId))
-      },
-      ScanIndexForward: false,
-      Limit: Math.max(1, Math.min(Number(limit) || 80, 80))
+  let turns = (
+    await queryTurns({
+      dynamodb,
+      tableName,
+      subscriberHash,
+      conversationId: validId,
+      limit: Math.max(1, Math.min(Number(limit) || 80, 80)),
+      createdUpTo
     })
-  );
-  let turns = (response.Items || [])
-    .map(conversationTurnFromItem)
-    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  ).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   if (createdUpTo) {
     turns = turns.filter((turn) => String(turn.created_at || '') && String(turn.created_at) <= createdUpTo);
   }

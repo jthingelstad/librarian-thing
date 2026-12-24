@@ -26,6 +26,11 @@ class MicropubError(RuntimeError):
     """micro.blog refused or failed a call."""
 
 
+class MicropubUnanswered(MicropubError):
+    """A write got no clear answer (a timeout, a dropped connection, a 5xx):
+    micro.blog may have made it. Only reading the post back can tell."""
+
+
 class Micropub:
     def __init__(self, token: str | None = None, session: requests.Session | None = None):
         self.token = token or os.environ.get("MICROBLOG_API_KEY") or ""
@@ -40,19 +45,26 @@ class Micropub:
         """``{"categories": [...], "content": str | None}`` for the post at
         ``url``, or None when micro.blog has no such post or answers for
         another (``uid`` is the micro.blog id, without ``blog-``)."""
-        response = self.session.get(
-            MICROPUB,
-            params={"q": "source", "url": url, "mp-destination": DESTINATION},
-            headers={**self._headers(), "Accept": "application/json"},
-            timeout=TIMEOUT,
-        )
+        try:
+            response = self.session.get(
+                MICROPUB,
+                params={"q": "source", "url": url, "mp-destination": DESTINATION},
+                headers={**self._headers(), "Accept": "application/json"},
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise MicropubError(f"micro.blog did not answer ({type(exc).__name__})") from exc
         if response.status_code in (401, 403):
             raise MicropubError(f"micro.blog refused the token ({response.status_code})")
         if response.status_code >= 500 or response.status_code == 429:
             raise MicropubError(f"micro.blog answered {response.status_code}")
         if not response.ok:
             return None
-        properties = (response.json() or {}).get("properties")
+        try:
+            answer = response.json()
+        except ValueError as exc:
+            raise MicropubError("micro.blog's answer was not JSON") from exc
+        properties = answer.get("properties") if isinstance(answer, dict) else None
         if not isinstance(properties, dict):
             return None
         if str((properties.get("uid") or [""])[0]) != str(uid):
@@ -67,12 +79,21 @@ class Micropub:
 
     def _update(self, url: str, change: dict[str, Any]) -> None:
         guards.check_running(writing=True)
-        response = self.session.post(
-            MICROPUB,
-            json={"action": "update", "url": url, "mp-destination": DESTINATION, **change},
-            headers={**self._headers(), "Content-Type": "application/json"},
-            timeout=TIMEOUT,
-        )
+        try:
+            response = self.session.post(
+                MICROPUB,
+                json={"action": "update", "url": url, "mp-destination": DESTINATION, **change},
+                headers={**self._headers(), "Content-Type": "application/json"},
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise MicropubUnanswered(
+                f"no answer to the update of {url} ({type(exc).__name__})"
+            ) from exc
+        if response.status_code >= 500:
+            raise MicropubUnanswered(
+                f"micro.blog answered {response.status_code} to the update of {url}"
+            )
         if response.status_code >= 400:
             raise MicropubError(
                 f"micro.blog refused the update to {url}: {response.status_code} "

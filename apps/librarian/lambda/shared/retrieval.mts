@@ -561,7 +561,10 @@ function buildLexicalIndex(corpus: Corpus): CorpusChunk[] {
 // The TF-IDF index, built only when the keyword index cannot serve (it held
 // 176 MB of heap per environment when it served every retrieval).
 async function indexedChunksUnshared(kind = 'weekly_thing'): Promise<CorpusChunk[]> {
-  const build = async () => buildLexicalIndex({ chunks: await lexicalRows(kind) });
+  const rows = await lexicalRows(kind);
+  // Nothing loaded is a failed load: never kept as the corpus's index.
+  if (!rows.length) return buildLexicalIndex({ chunks: rows });
+  const build = async () => buildLexicalIndex({ chunks: rows });
   if (kind === 'blog') return (blogIndexedCache ||= await build());
   if (kind === 'podcast') return (podcastIndexedCache ||= await build());
   if (kind === 'reference') return (referenceIndexedCache ||= await build());
@@ -577,7 +580,7 @@ async function lexicalRowsUnshared(kind: string): Promise<CorpusChunk[]> {
   if (cached) return cached;
   const corpus = await loadCorpus(kind);
   const rows = (kind === 'weekly_thing' || kind === 'blog' ? ownRows(corpus) : corpus).chunks || [];
-  lexicalRowsCache.set(kind, rows);
+  if (rows.length) lexicalRowsCache.set(kind, rows);
   return rows;
 }
 
@@ -585,7 +588,7 @@ async function rowsByIdUnshared(kind: string): Promise<Map<string, CorpusChunk>>
   const cached = rowIdCache.get(kind);
   if (cached) return cached;
   const byId = new Map((await lexicalRows(kind)).map((row) => [String(row.id), row]));
-  rowIdCache.set(kind, byId);
+  if (byId.size) rowIdCache.set(kind, byId);
   return byId;
 }
 

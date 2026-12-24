@@ -53,7 +53,7 @@ import anthropic_client  # noqa: E402
 import filing  # noqa: E402
 import guards  # noqa: E402
 import library  # noqa: E402
-from micropub import Micropub, MicropubError  # noqa: E402
+from micropub import Micropub, MicropubError, MicropubUnanswered  # noqa: E402
 
 OUT_DIR = REPO / "tmp" / "blog-round"
 BLOG_KINDS = ("post", "micropost")
@@ -498,10 +498,12 @@ class Round:
     # Writes (plan step 5).
 
     def done_today(self) -> Counter:
-        """Writes made today (US Central) by any round, for the pace caps."""
+        """Writes made today (US Central) by any round, for the pace caps. One
+        whose read-back differed was still a write."""
         done: Counter = Counter()
         for row in self.conn.execute(
-            "SELECT action, at FROM events WHERE dry_run = 0 AND result = 'ok' AND at >= ?",
+            "SELECT action, at FROM events WHERE dry_run = 0 AND result IN ('ok', 'mismatch') "
+            "AND at >= ?",
             ((self.today - timedelta(days=1)).isoformat(),),
         ):
             if central_day(row["at"]) == self.today.isoformat():
@@ -582,8 +584,14 @@ class Round:
         if problem or guards.same_set(live["categories"], target):
             said["left"].append(f"{source_id}: {problem or 'already Featured'}")
             return 0
-        self.micropub.replace_categories(url, target)
-        back = self._read_back(url, source_id)
+        back, reached = self._send(
+            url, source_id, live, lambda: self.micropub.replace_categories(url, target)
+        )
+        if not reached:
+            said["left"].append(
+                f"{source_id}: micro.blog did not take the write; left for next time"
+            )
+            return 0
         ok = back is not None and guards.same_set(back["categories"], target)
         self._filing(source_id, post, categories=back["categories"] if back else target)
         self._event("featured", source_id, live["categories"], target, dry=False, ok=ok)
@@ -646,10 +654,20 @@ class Round:
             self._filing(source_id, post, categories=live["categories"])
             said["left"].append(f"{source_id}: nothing to add; recorded as filed")
             return 0
-        self.micropub.replace_categories(proposal["url"], target)
-        back = self._read_back(proposal["url"], source_id)
+        back, reached = self._send(
+            proposal["url"],
+            source_id,
+            live,
+            lambda: self.micropub.replace_categories(proposal["url"], target),
+        )
+        if not reached:
+            said["left"].append(
+                f"{source_id}: micro.blog did not take the write; left for next time"
+            )
+            return 0
         ok = back is not None and guards.same_set(back["categories"], target)
-        if new and ok and guards.slug(new["name"]) not in self.catalog.names:
+        # A write whose read-back failed was still made, so its category exists.
+        if new and (ok or back is None) and guards.slug(new["name"]) not in self.catalog.names:
             self.made.categories.append(
                 {
                     "name": new["name"],
@@ -688,8 +706,17 @@ class Round:
         if problem:
             said["left"].append(f"{source_id}: {problem}")
             return 0
-        self.micropub.replace_categories(lost["url"], target)
-        back = self._read_back(lost["url"], source_id)
+        back, reached = self._send(
+            lost["url"],
+            source_id,
+            live,
+            lambda: self.micropub.replace_categories(lost["url"], target),
+        )
+        if not reached:
+            said["left"].append(
+                f"{source_id}: micro.blog did not take the write; left for next time"
+            )
+            return 0
         ok = back is not None and guards.same_set(back["categories"], target)
         self._event("categories", source_id, [], target, dry=False, ok=ok)
         said["written" if ok else "left"].append(
@@ -714,8 +741,17 @@ class Round:
         if edited is None:
             said["left"].append(f"{source_id} {src}: {why}")
             return 0
-        self.micropub.replace_content(proposal["url"], edited, live["categories"])
-        back = self._read_back(proposal["url"], source_id)
+        back, reached = self._send(
+            proposal["url"],
+            source_id,
+            live,
+            lambda: self.micropub.replace_content(proposal["url"], edited, live["categories"]),
+        )
+        if not reached:
+            said["left"].append(
+                f"{source_id} {src}: micro.blog did not take the write; left for next time"
+            )
+            return 0
         ok = (
             back is not None
             and back["content"] == edited
@@ -735,6 +771,27 @@ class Round:
             f"{source_id} {src}: alt filled" if ok else f"{source_id} {src}: the read-back differs"
         )
         return 1
+
+    def _send(
+        self, url: str, source_id: str, before: dict[str, Any], write: Callable[[], None]
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Make one write and read the post back: (the post now, whether the
+        write reached micro.blog). A write with no clear answer may have been
+        made, and one that was made but not recorded is later taken for
+        Jamie's own change, so the post itself decides. When it cannot be
+        read either, the round stops and records nothing for this post."""
+        try:
+            write()
+        except MicropubUnanswered as exc:
+            print(f"{source_id}: {exc}; reading the post to see", file=sys.stderr)
+            back = self.micropub.source(url, uid(source_id))
+            if back is None:
+                raise
+            unchanged = back["content"] == before["content"] and guards.same_set(
+                back["categories"], before["categories"]
+            )
+            return back, not unchanged
+        return self._read_back(url, source_id), True
 
     def _read_back(self, url: str, source_id: str) -> dict[str, Any] | None:
         """The post as micro.blog shows it after a write. The write has been

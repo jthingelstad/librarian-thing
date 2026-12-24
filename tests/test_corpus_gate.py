@@ -205,7 +205,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("library.py stale", self.steps[stale]["run"])
         self.assertIn("rm -rf data", self.steps[export]["run"])
 
-    def detect_changes(self, *, event="push", scope="", before=None, forced=False, files=("x",)):
+    def detect_changes(
+        self, *, event="push", scope="", before=None, forced=False, files=("x",), deployed=False
+    ):
         """Run the workflow's real Detect changes script over a throwaway repo."""
         script = self.steps[self.names.index("Detect changes")]["run"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,15 +240,33 @@ class WorkflowTest(unittest.TestCase):
                 "github.event.forced": "true" if forced else "false",
             }.items():
                 script = script.replace("${{ " + expression + " }}", value)
+            # gh answers with the last push that deployed; "" is no answer.
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text(f"#!/bin/sh\necho {start if deployed else ''}\n")
+            gh.chmod(0o755)
             script = re.sub(r"\$\{\{ steps\.library\.outputs\.\w+ \}\}", "false", script)
             subprocess.run(
                 ["bash", "-c", script],
                 cwd=repo,
                 check=True,
                 capture_output=True,
-                env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                env={
+                    **os.environ,
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_REPOSITORY": "o/r",
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                },
             )
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_a_push_builds_what_a_cancelled_deploy_did_not(self):
+        # event.before is the commit whose run was cancelled: nothing changed
+        # since it, but the last deploy is older.
+        cancelled = {"before": "HEAD", "files": ("librarian-core/x.py",)}
+        self.assertEqual(self.detect_changes(**cancelled)["blog_corpus"], "false")
+        self.assertEqual(self.detect_changes(**cancelled, deployed=True)["blog_corpus"], "true")
 
     def rerank_eval(self, *files):
         return self.detect_changes(files=files)["rerank_eval"]

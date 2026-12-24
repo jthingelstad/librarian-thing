@@ -106,6 +106,20 @@ HELD_WEEKDAYS = {4: "Friday", 5: "Saturday"}
 CENTRAL = ZoneInfo("America/Chicago")
 
 
+class SourcesFailed(LibraryError):
+    """Some sources could not be pulled. The rest are in the local library."""
+
+    def __init__(self, failed: dict[str, str], pulled: list[str]):
+        super().__init__(
+            "not pulled: " + "; ".join(f"{name} ({why})" for name, why in failed.items())
+        )
+        self.failed, self.pulled = failed, pulled
+
+
+# ``round`` exits with this when some sources failed and the rest were uploaded.
+PARTIAL = 3
+
+
 @contextmanager
 def _library(*, create: bool = False) -> Iterator:
     """The local library.db, committed and closed on the way out, so the
@@ -287,25 +301,42 @@ def cmd_pull(
     another_dir: Path | None,
     reference_dir: Path | None = None,
 ) -> dict:
+    """Pull each source, then absorb the ones that answered. A source that
+    fails is left as the library already holds it, and named in the
+    ``SourcesFailed`` raised once the others are in: one site's outage must
+    not keep a new issue or post out."""
+
+    def pull(source: str) -> None:
+        if source == "blog":
+            _run([sys.executable, "pipeline/blog/ingest_blog.py", "--prune"], tree)
+        elif source == "weekly":
+            pull_weekly(tree, weekly_dir)
+        elif source == "another":
+            pull_another(tree, another_dir)
+        elif source == "things":
+            _run([sys.executable, "pipeline/things/import_things.py"], tree)
+        elif source == "reference":
+            pull_reference(tree, reference_dir)
+        elif source == "links":
+            _run([sys.executable, "pipeline/links/import_links.py"], tree)
+
+    failed: dict[str, str] = {}
     with _library() as conn:
         if not (tree / ".library.json").exists():
             raise LibraryError(f"{tree} is not an export of the library; run export first")
         for source in only:
-            if source == "blog":
-                _run([sys.executable, "pipeline/blog/ingest_blog.py", "--prune"], tree)
-            elif source == "weekly":
-                pull_weekly(tree, weekly_dir)
-            elif source == "another":
-                pull_another(tree, another_dir)
-            elif source == "things":
-                _run([sys.executable, "pipeline/things/import_things.py"], tree)
-            elif source == "reference":
-                pull_reference(tree, reference_dir)
-            elif source == "links":
-                _run([sys.executable, "pipeline/links/import_links.py"], tree)
-        changes = absorb_tree(
-            conn, tree, origins={ORIGINS[s] for s in only if s in ORIGINS}, note="pull"
-        )
+            try:
+                pull(source)
+            except subprocess.CalledProcessError as exc:
+                failed[source] = f"exit {exc.returncode}"
+            except LibraryError as exc:
+                failed[source] = str(exc)
+            if source in failed:
+                print(f"library: {source} was not pulled: {failed[source]}", file=sys.stderr)
+        # A failed source's files may be half replaced in the tree, so its
+        # origin is not compared at all.
+        origins = {ORIGINS[s] for s in only if s in ORIGINS and s not in failed}
+        changes = absorb_tree(conn, tree, origins=origins, note="pull")
         kinds = reindex(conn)
         if "readers" in only:
             load_dotenv(REPO / ".env")
@@ -314,6 +345,8 @@ def cmd_pull(
         write_readers(conn, tree)
     _report(changes)
     print(f"sources: {kinds}")
+    if failed:
+        raise SourcesFailed(failed, [s for s in only if s not in failed])
     return changes
 
 
@@ -364,9 +397,19 @@ def cmd_round(tree: Path, only: list[str], weekly_dir: Path | None) -> int:
         if cmd_download():
             return 1
         cmd_export(tree, force=False)
-        cmd_pull(tree, only, weekly_dir, None)
+        partial: SourcesFailed | None = None
         try:
-            return cmd_upload()
+            cmd_pull(tree, only, weekly_dir, None)
+        except SourcesFailed as exc:
+            if not exc.pulled:
+                raise
+            partial = exc
+        try:
+            code = cmd_upload()
+            if partial is not None and code == 0:
+                print(f"library: {partial}; the other sources were uploaded", file=sys.stderr)
+                return PARTIAL
+            return code
         except LibraryConflict as exc:
             if attempt == 2:
                 raise
