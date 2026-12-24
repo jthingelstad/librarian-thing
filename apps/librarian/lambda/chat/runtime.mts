@@ -87,9 +87,10 @@ import {
 } from '../shared/tool-door.mjs';
 import { recordMcpToolCall } from '../shared/mcp-audit-store.mjs';
 import { fetchPhotos, imageMediaType } from '../shared/photo-view.mjs';
-import { clientSourceIp, forwardingShape, methodAndPath, normalizeHeaders, parseBody } from '../shared/http.mjs';
+import { forwardingShape, methodAndPath, normalizeHeaders, parseBody } from '../shared/http.mjs';
 import { agentSystemPrompt, agentUserPrompt, toolTitle } from '../shared/prompts.mjs';
 import { verifyToken } from '../shared/session.mjs';
+import { guestIdentity } from '../shared/signin-limits.mjs';
 import { guestOriginOk, resolveSessionToken } from '../shared/web-session.mjs';
 import { sessionAllowedForThingyProfile } from '../shared/profile-deletion.mjs';
 import { getUserMemory, recordUserPreferredName, recordUserTurn } from '../shared/user-memory.mjs';
@@ -1170,8 +1171,7 @@ async function handleGuestWelcome({
     await rejectStream(401, 'guest_origin_required', 'Please use thingy.thingelstad.com to ask Thingy as a guest.');
     return;
   }
-  const ip = clientSourceIp(event);
-  const guestId = ip ? crypto.createHash('sha256').update(String(ip)).digest('hex').slice(0, 32) : '';
+  const guestId = guestIdentity(event);
   if (!guestId || !(await checkRateLimit(`guestwelcome#${guestId}`, GUEST_RATE_LIMIT_MAX))) {
     await rejectStream(429, 'guest_rate_limited', 'Try again in a bit.');
     return;
@@ -1219,12 +1219,11 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(400, 'question_too_long', "That's a long one - trim it down a bit.");
     return;
   }
-  const ip = clientSourceIp(event);
-  if (!ip) {
+  const guestId = guestIdentity(event);
+  if (!guestId) {
     await rejectStream(401, 'guest_no_ip', 'Please sign in at thingy.thingelstad.com to use Thingy.');
     return;
   }
-  const guestId = crypto.createHash('sha256').update(String(ip)).digest('hex').slice(0, 32);
   if (!(await checkRateLimit(`guestchat#${guestId}`, GUEST_RATE_LIMIT_MAX))) {
     await rejectStream(
       429,

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { clientSourceIp } from './http.mjs';
 import type { LibrarianHttpEvent } from './http.mjs';
 import { atRateLimit, checkRateLimit } from './rate-limit.mjs';
@@ -56,6 +57,23 @@ export function limitAddress(raw: string): string {
   const local = email.slice(0, at);
   const bare = local.split('+')[0] || local;
   return `${domain === 'gmail.com' ? bare.replaceAll('.', '') || bare : bare}@${domain}`;
+}
+
+/**
+ * Who a guest is to the guest limits: their network, not their address. One
+ * phone holds a whole IPv6 /64, and counted by address it could take the three
+ * free questions again from each one, and every guest's 25 with them. Empty
+ * when the address is unknown.
+ */
+export function guestIdentity(event: LibrarianHttpEvent): string {
+  const ip = clientSourceIp(event);
+  return ip
+    ? crypto
+        .createHash('sha256')
+        .update(network(String(ip)))
+        .digest('hex')
+        .slice(0, 32)
+    : '';
 }
 
 const networkHash = (event: LibrarianHttpEvent) => stableHash(network(clientSourceIp(event) || 'unknown'));
