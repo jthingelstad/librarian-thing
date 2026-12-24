@@ -24,7 +24,9 @@ from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_STACK = "weekly-thing-librarian"
-DEFAULT_OUTPUT = Path.home() / "Desktop" / "Thingy Operator Report.html"
+# Under the repo's ignored tmp/: the report holds readers' questions and
+# answers, and nothing on Otto writes to the Desktop or Documents.
+DEFAULT_OUTPUT = REPO_ROOT / "tmp" / "thingy-operator-report.html"
 DEFAULT_OWNER_EMAIL = "jamie@thingelstad.com"
 
 deserializer = TypeDeserializer()
