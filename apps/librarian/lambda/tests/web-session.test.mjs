@@ -117,3 +117,12 @@ test('guestOriginOk: gate stands down when unset, enforces when configured', asy
     delete process.env.THINGY_WEB_ORIGIN_TOKEN;
   }
 });
+
+test('a guest is counted by network, so one IPv6 /64 is one guest', async () => {
+  const { guestIdentity } = await import('../dist/shared/signin-limits.mjs');
+  const from = (address) => guestIdentity({ native: true, headers: { 'cloudfront-viewer-address': address } });
+  assert.match(from('192.0.2.7:4433'), /^[0-9a-f]{32}$/);
+  assert.notEqual(from('192.0.2.7:4433'), from('192.0.2.8:4433'));
+  assert.equal(from('2001:db8:1:2::1:4433'), from('2001:db8:1:2:aaaa:bbbb:cccc:dddd:4433'));
+  assert.notEqual(from('2001:db8:1:2::1:4433'), from('2001:db8:1:3::1:4433'));
+});

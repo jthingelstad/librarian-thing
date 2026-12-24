@@ -15,7 +15,7 @@ import {
   magicTokenHash
 } from './magic-link.mjs';
 import { emailHash, normalizeEmail, stableHash } from './session.mjs';
-import { countWrongCode, signinMailLimit, wrongCodesUsedUp } from './signin-limits.mjs';
+import { countWrongCode, network, signinMailLimit, wrongCodesUsedUp } from './signin-limits.mjs';
 import { dynamoNumber, dynamoString } from './user-conversations.mjs';
 import { authProfile, getUserMemory } from './user-memory.mjs';
 
@@ -45,7 +45,8 @@ export function clientIdentityHash(event: LibrarianHttpEvent) {
   // IP only: including the User-Agent let one IP mint unlimited fresh
   // rate-limit identities by rotating an attacker-controlled string
   // (audit A2). The UA added nothing an attacker doesn't control.
-  return stableHash(clientSourceIp(event) || 'unknown');
+  // An IPv6 address counts as its /64, which one phone or home holds whole.
+  return stableHash(network(clientSourceIp(event) || 'unknown'));
 }
 
 export function magicLinkBaseWithReturnPath(returnPath = '') {
