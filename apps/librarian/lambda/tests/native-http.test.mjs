@@ -35,6 +35,7 @@ test('native request-local records preserve cookies, raw OAuth query and bearer 
   assert.ok(seen.every((req) => req.cookies.includes('__Host-thingy_session=fixture')));
   assert.equal(sessionCookie(seen[0]), 'fixture');
   assert.equal(responses[0].headers.get('cache-control'), 'no-store');
+  assert.equal(responses[0].headers.get('strict-transport-security'), 'max-age=31536000');
   assert.match(responses[0].headers.get('set-cookie'), /Secure; HttpOnly/);
 });
 test('native archive starts a real incremental SSE response', async () => {

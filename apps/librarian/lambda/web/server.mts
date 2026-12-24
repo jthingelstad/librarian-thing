@@ -40,6 +40,8 @@ export function makeServer(dispatch: { auth: Auth } | { archive: Archive }, time
     await next();
     c.res.headers.set('cache-control', responseCacheControl(c.req.raw, c.res));
     c.res.headers.set('x-content-type-options', 'nosniff');
+    // One year, for this name only, as on every site (2026-12-24).
+    c.res.headers.set('strict-transport-security', 'max-age=31536000');
     const origin = c.req.header('origin');
     if (origin && allowedOrigins().includes(origin)) {
       c.res.headers.set('access-control-allow-origin', origin);
