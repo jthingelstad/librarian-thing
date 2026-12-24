@@ -126,6 +126,22 @@ def test_cloudformation_cannot_change_itself_or_remove_boundaries():
     assert template.count("Type: AWS::IAM::Role") == 1
 
 
+def test_the_lambdas_role_reaches_only_cohere_on_bedrock():
+    """Claude runs on the Anthropic API (2026-10). The Bedrock Claude and Nova
+    grants kept for a revert left the stack on 2026-12-24; a revert puts them
+    back with the code, so nothing here grants a model no code calls."""
+    template = (ROOT / "apps/librarian/infra/cloudformation.yaml").read_text()
+    models = set(re.findall(r"(?:foundation-model|inference-profile)/([A-Za-z0-9.:-]+)", template))
+    assert models == {
+        "cohere.embed-english-v3",
+        "us.cohere.embed-v4:0",
+        "cohere.embed-v4:0",
+        "cohere.rerank-v3-5:0",
+    }
+    actions = set(re.findall(r"(?<!aws:)bedrock:[A-Z][A-Za-z]+", template))
+    assert actions == {"bedrock:InvokeModel", "bedrock:Rerank"}
+
+
 def test_retired_http_services_have_no_cloudformation_grants():
     for statement in policy("cloudformation")["Statement"]:
         actions = statement["Action"]
