@@ -39,12 +39,13 @@ exact conversation, citations, tool trace, runtime metadata, and feedback.
 
 Generates a local, static HTML report from the canonical DynamoDB
 conversation/eval rows. It has no public web route and does not expose any
-browser-side secrets. By default it writes to Jamie's Desktop so iCloud can
-sync it to other devices:
+browser-side secrets. By default it writes to the repo's ignored `tmp/`
+folder, never the Desktop or Documents: the report holds readers' questions
+and answers, and nothing on Otto writes to those folders.
 
 ```bash
 uv run --locked python apps/librarian/admin/operator_report.py
-open ~/Desktop/Thingy\ Operator\ Report.html
+open tmp/thingy-operator-report.html
 ```
 
 Useful options:
@@ -54,7 +55,7 @@ Useful options:
 uv run --locked python apps/librarian/admin/operator_report.py --days 30
 
 # Custom output
-uv run --locked python apps/librarian/admin/operator_report.py --output tmp/thingy-report.html
+uv run --locked python apps/librarian/admin/operator_report.py --output tmp/thingy-report-30d.html
 
 # Override the owner/Jamie label if needed
 uv run --locked python apps/librarian/admin/operator_report.py --owner-email jamie@thingelstad.com
