@@ -858,6 +858,24 @@ def interview_open(passages: list[str]) -> bool:
     return bool(asked) and not _RULE_LINE_RE.search(text, asked[-1])
 
 
+def starts_mid_interview(passages: list[str], index: int) -> bool:
+    """Whether passage ``index`` opens inside a guest's answer. It opens with
+    lines repeated from the passage before (the overlap), so what counts is
+    the text before those lines."""
+    if index == 0 or not any(map(_INTERVIEW_QUESTION_RE.search, passages[:index])):
+        return False
+    before, passage = passages[index - 1], passages[index]
+    repeated = next(
+        (
+            size
+            for size in range(min(len(before), len(passage)), 0, -1)
+            if passage.startswith(before[-size:])
+        ),
+        0,
+    )
+    return interview_open([*passages[: index - 1], before[: len(before) - repeated]])
+
+
 def voice_spans(
     text: str, family: str | None = None, *, mid_interview: bool = False
 ) -> list[dict[str, Any]]:
@@ -1955,7 +1973,7 @@ def build_corpus(
                         "spans": voice_spans(
                             chunk_text,
                             family,
-                            mid_interview=interview_open(chunk_texts[:index]),
+                            mid_interview=starts_mid_interview(chunk_texts, index),
                         ),
                         "word_count": len(words(chunk_text)),
                         "content_kind": content_kind(section, family),
@@ -3478,7 +3496,9 @@ def _blog_source_chunks(
             "url": post_input["url"],
             "section": section,
             "text": chunk_text,
-            "spans": voice_spans(chunk_text, mid_interview=interview_open(chunk_texts[:index])),
+            "spans": voice_spans(
+                chunk_text, mid_interview=starts_mid_interview(chunk_texts, index)
+            ),
             "word_count": len(words(chunk_text)),
             "content_kind": "blog",
             "topics": chunk_topics(subject, chunk_text),

@@ -100,6 +100,20 @@ class VoiceTests(unittest.TestCase):
         spans = core.voice_spans("More pixels.\n\n**Q: Next?**\n\nYes.", mid_interview=True)
         self.assertEqual([s["voice"] for s in spans], ["quoted", "jamie", "quoted"])
 
+    def test_the_introduction_an_overlap_repeats_stays_jamie_s(self):
+        intro = " ".join(f"I met Erik, sentence {n}." for n in range(38))
+        answer = " ".join(f"We drew pixels, number {n}." for n in range(43))
+        chunks = core.chunk_section(f"{intro}\n\n**Q: Why?**\n\n{answer}", max_chars=1600)
+        self.assertGreater(len(chunks), 1)
+        repeated = 0
+        for index, chunk in enumerate(chunks):
+            spans = core.voice_spans(chunk, mid_interview=core.starts_mid_interview(chunks, index))
+            quoted = "".join(chunk[s["start"] : s["end"]] for s in spans if s["voice"] != "jamie")
+            self.assertNotIn("I met Erik", quoted)
+            self.assertNotIn("drew pixels", chunk.replace(quoted, "") if quoted else chunk)
+            repeated += index > 0 and "I met Erik" in chunk
+        self.assertTrue(repeated, "the case needs an overlap that reaches the introduction")
+
 
 if __name__ == "__main__":
     unittest.main()
