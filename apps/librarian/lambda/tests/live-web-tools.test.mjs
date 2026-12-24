@@ -80,12 +80,13 @@ test('fetch_page drops a script whose end tag carries a space or an attribute', 
     '<html><head><title>T</title><style>p { color: red }</style ></head><body>' +
       '<script>var hidden = 1;</script ><p>One.</p>' +
       '<SCRIPT>var shouting = 2;</SCRIPT foo="bar"><p>Two.</p>' +
-      '<script>var plain = 3;</script><p>Three.</p></body></html>',
+      '<script>var plain = 3;</script><p>Three.</p>' +
+      '<script>const t = "</script-template>"; const hidden = "not page text";</script\n><p>Four.</p></body></html>',
     { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
   );
   await withFetch([page], async () => {
     const { source } = await fetchPage({ url: 'https://www.thingelstad.com/2026/12/24/scripts.html' });
-    assert.equal(source.text, 'T One.' + '\n' + 'Two.' + '\n' + 'Three.');
+    assert.equal(source.text, 'T One.' + '\n' + 'Two.' + '\n' + 'Three.' + '\n' + 'Four.');
   });
 });
 
