@@ -125,6 +125,8 @@ test('a bare address becomes a link that opens, whatever stands round it', () =>
     [`See ${go} today.`, `See [en.wikipedia.org/wiki/Go_(game)](${go}) today.`],
     [`Go (${go}).`, `Go ([en.wikipedia.org/wiki/Go_(game)](${go})).`],
     ['**https://example.com/a**', '**[example.com/a](https://example.com/a)**'],
+    ['_https://example.com/a_', '_[example.com/a](https://example.com/a)_'],
+    ['at https://example.com/a?t=b_ now', 'at [example.com/a?t=b_](https://example.com/a?t=b_) now'],
     ['<https://example.com/a>', '[example.com/a](https://example.com/a)'],
     ['(see https://example.com/a) ok', '(see [example.com/a](https://example.com/a)) ok']
   ];

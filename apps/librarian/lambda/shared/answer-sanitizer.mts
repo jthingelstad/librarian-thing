@@ -60,9 +60,11 @@ export function sanitizeAnswerProse(answer: unknown) {
     // prompts tell the agent to cite blog/podcast sources "by title and
     // link"; deleting the link whenever the model skipped markdown syntax
     // silently broke that instruction.
-    .replace(RAW_URL_RE, (match, bare: string | undefined) => {
+    .replace(RAW_URL_RE, (match, bare: string | undefined, at: number, whole: string) => {
       if (!bare) return match;
-      const trailing = bare.match(/[.,;:!?*_'\u2019\u201d]+$/)?.[0] || '';
+      // Stars or underscores end the address only when the same mark opens it.
+      const mark = '*_'.includes(whole[at - 1] || ' ') ? whole[at - 1] : '';
+      const trailing = bare.match(mark ? new RegExp(`[.,;:!?${mark}]+$`) : /[.,;:!?]+$/)?.[0] || '';
       const url = trailing ? bare.slice(0, -trailing.length) : bare;
       if (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(url)) return match;
       const display = url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
