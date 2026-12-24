@@ -1,4 +1,4 @@
-import { DeleteItemCommand, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
+import { DeleteItemCommand, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { dynamodb, agentModel, fastModel } from '../shared/aws-clients.mjs';
 import { buildInfo } from '../shared/build-info.mjs';
 import { CACHE_BREAKPOINT, anthropic, oneShotInferenceConfig, oneShotText } from '../shared/anthropic.mjs';
@@ -259,11 +259,36 @@ export function entitlementsForSessionPayload(payload: JsonRecord, nowSeconds = 
 // every mint were write-only - sign-out cleared the cookie but the token
 // (and the localStorage legacy copy) kept working, and refresh_session
 // would slide it forever. Refresh/probe now require the row; sign-out
-// deletes it, and so does the refresh that replaces it
-// (endReplacedSessionRow). A missing row is an ended session, never a
-// tolerated one: every token with a sid had its row written at mint. Verification elsewhere stays HMAC-only (per-request Dynamo
-// reads aren't worth it at this scale) - revocation bounds a stolen
-// token to the CURRENT 30-day window instead of forever.
+// deletes it, and a refresh marks the row it replaces so it ends a minute
+// later (markSessionRowReplaced). A missing row is an ended session, never
+// a tolerated one: every token with a sid had its row written at mint.
+// Verification elsewhere stays HMAC-only (per-request Dynamo reads aren't
+// worth it at this scale) - revocation bounds a stolen token to the
+// CURRENT 30-day window instead of forever.
+
+// How long a replaced session row can still be refreshed. Two tabs that
+// load together (a browser restoring its tabs) both send the same cookie;
+// without this window the second would be told it is signed out, and its
+// answer would clear the cookie the first had just been given. The cost,
+// accepted on purpose: a copy of the old token can be refreshed for this
+// long after the reader's own refresh.
+const SESSION_REPLACED_GRACE_SECONDS = 60;
+
+// Whether a stored session row is live at `nowSeconds`. Decided by the
+// clock, never by waiting for DynamoDB's TTL sweep (which can run days
+// late): a row past its expiry is ended, and so is a replaced row past its
+// grace window, whatever its expiry says.
+export function sessionRowLive(
+  item: Record<string, { N?: string; S?: string }> | undefined,
+  nowSeconds = Math.floor(Date.now() / 1000)
+) {
+  if (!item) return false;
+  if (Number(item.expires_at?.N || 0) <= nowSeconds) return false;
+  const replacedAt = Number(item.replaced_at?.N || 0);
+  if (replacedAt && replacedAt + SESSION_REPLACED_GRACE_SECONDS <= nowSeconds) return false;
+  return true;
+}
+
 async function sessionRowActive(sessionId: unknown) {
   const tableName = process.env.TABLE_NAME;
   const sid = String(sessionId || '');
@@ -275,8 +300,7 @@ async function sessionRowActive(sessionId: unknown) {
         Key: { pk: dynamoString(`session#${sid}`), sk: dynamoString('session') }
       })
     );
-    if (!response.Item) return false;
-    return Number(response.Item.expires_at?.N || 0) > Math.floor(Date.now() / 1000);
+    return sessionRowLive(response.Item);
   } catch (error) {
     // Fail open: a Dynamo hiccup must not sign everyone out.
     logEvent('warning', 'session_row_check_failed', errorFields(error, {}));
@@ -300,43 +324,65 @@ async function deleteSessionRow(sessionId: unknown) {
   }
 }
 
-// A refresh replaces a session: the row the presented token names ends when
-// the new one is issued, so a copy of the older token refreshes nothing
-// afterwards (before this, every refresh left its old row active, and
-// sign-out deleted only the newest one). The delete is conditional on the
-// row existing, which makes it the tie-break when one token is refreshed
-// twice at the same moment: Dynamo lets exactly one delete succeed.
-//   'ended'     - this request ended the row; it may issue the new session.
-//   'gone'      - the row was already ended (another refresh, or a sign-out,
-//                 won); this request must not issue one.
-//   'unchecked' - nothing to end or no answer: no table, a token from before
+// A refresh replaces a session: the row the presented token names is marked
+// replaced when the new one is issued, and ends SESSION_REPLACED_GRACE_SECONDS
+// later (before this, every refresh left its old row active for its full 30
+// days, and sign-out deleted only the newest one, so an older copy of a
+// token could be refreshed after the reader signed out). The mark is one
+// conditional update: the row must exist and not be marked yet, so the
+// window starts at the first refresh and a later one cannot stretch it.
+//   'replaced'  - the row is marked (by this request, or already by another
+//                 inside the window: a second tab). Issue the new session.
+//   'gone'      - the row is missing (a sign-out landed between the check and
+//                 here) or its window has passed. Issue nothing.
+//   'unchecked' - nothing to mark or no answer: no table, a token from before
 //                 session ids (no sid, so it never had a row), or a Dynamo
 //                 error. sessionRowActive lets the same three through, and
 //                 for the same reason: a Dynamo hiccup must not sign
 //                 everyone out. The old row then lives until its own expiry.
-async function endReplacedSessionRow(sessionId: unknown): Promise<'ended' | 'gone' | 'unchecked'> {
+async function markSessionRowReplaced(sessionId: unknown): Promise<'replaced' | 'gone' | 'unchecked'> {
   const tableName = process.env.TABLE_NAME;
   const sid = String(sessionId || '');
   if (!tableName || !sid) return 'unchecked';
+  const key = { pk: dynamoString(`session#${sid}`), sk: dynamoString('session') };
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const until = nowSeconds + SESSION_REPLACED_GRACE_SECONDS;
   try {
     await dynamodb.send(
-      new DeleteItemCommand({
+      new UpdateItemCommand({
         TableName: tableName,
-        Key: { pk: dynamoString(`session#${sid}`), sk: dynamoString('session') },
-        ConditionExpression: 'attribute_exists(pk)'
+        Key: key,
+        // The stored expiry and the table's TTL attribute both come down to
+        // the end of the window, so the expiry check ends the row by the
+        // clock and DynamoDB sweeps it afterwards.
+        UpdateExpression: 'SET replaced_at = :now, expires_at = :until, #ttl = :until',
+        ConditionExpression: 'attribute_exists(pk) AND attribute_not_exists(replaced_at)',
+        ExpressionAttributeNames: { '#ttl': 'ttl' },
+        ExpressionAttributeValues: { ':now': dynamoNumber(nowSeconds), ':until': dynamoNumber(until) }
       })
     );
-    return 'ended';
+    return 'replaced';
   } catch (error) {
-    if ((error as { name?: string })?.name === 'ConditionalCheckFailedException') return 'gone';
+    if ((error as { name?: string })?.name !== 'ConditionalCheckFailedException') {
+      logEvent('warning', 'session_row_replace_failed', errorFields(error, {}));
+      return 'unchecked';
+    }
+  }
+  // The condition failed: the row is gone, or another refresh marked it
+  // first. Read it to tell the two apart.
+  try {
+    const response = await dynamodb.send(new GetItemCommand({ TableName: tableName, Key: key, ConsistentRead: true }));
+    return sessionRowLive(response.Item) ? 'replaced' : 'gone';
+  } catch (error) {
     logEvent('warning', 'session_row_replace_failed', errorFields(error, {}));
     return 'unchecked';
   }
 }
 
 // The answer for a session that is over (signed out, expired, or replaced by
-// a refresh): the probe's calm signed-out 200 with the cookie cleared, or the
-// 401 the refresh action has always given. The web client handles both.
+// a refresh more than a minute ago): the probe's calm signed-out 200 with
+// the cookie cleared, or the 401 the refresh action has always given. The
+// web client handles both.
 function sessionEndedResponse(event: LibrarianHttpEvent, asSession: boolean) {
   if (asSession) return withClearedSessionCookie(jsonResponse(200, { authenticated: false }, event));
   return jsonResponse(401, { error: 'Sign in again to continue.' }, event);
@@ -434,18 +480,19 @@ async function refreshSession(event: LibrarianHttpEvent, body: JsonRecord, start
   };
   const subscriberHash = String(payload.sub);
   const { sessionId, expiresAt, token } = createSessionTokenForSub(subscriberHash, undefined, claims);
-  // Order: write the new row, then end the old one, then answer. Ending the
-  // old row first would leave the reader with no session at all if the write
-  // after it failed. This way a failure between the two steps leaves the old
-  // row active and the reader's token still good; the new row is an orphan
-  // whose token never left this function, and it expires on its own.
+  // Order: write the new row, then mark the old one replaced, then answer.
+  // Marking first would leave the reader with a session about to end and no
+  // new one if the write after it failed. This way a failure between the two
+  // steps leaves the old row as it was and the reader's token still good;
+  // the new row is an orphan whose token never left this function, and it
+  // expires on its own.
   await recordSessionForSub(sessionId, payload.sub, expiresAt);
-  if ((await endReplacedSessionRow(payload.sid)) === 'gone') {
-    // Another refresh of this token (or a sign-out) ended the row between
-    // the check above and here. That request won; take back the row just
-    // written and answer as for any ended session.
+  if ((await markSessionRowReplaced(payload.sid)) === 'gone') {
+    // A sign-out deleted the row between the check above and here (or its
+    // window ran out in that moment). Take back the row just written and
+    // answer as for any ended session.
     await deleteSessionRow(sessionId);
-    logEvent('info', 'auth_refresh_session_replaced', { subscriber_hash: payload.sub });
+    logEvent('info', 'auth_refresh_session_ended_meanwhile', { subscriber_hash: payload.sub });
     return sessionEndedResponse(event, asSession);
   }
   const memory = await getUserMemory(payload.sub);
