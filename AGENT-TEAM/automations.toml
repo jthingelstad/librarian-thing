@@ -3,6 +3,10 @@ repo = "."
 timezone = "America/Chicago"
 
 # Approved September 9, 2026. Calendar starts use local Chicago time.
+# Codex was paused on 2026-11-01 and none of these three has run since. The
+# status values below are the approved plan, kept as they were for the day
+# Codex resumes (a test pins them, and projects-sysadmin renders SCHEDULE.md
+# from them); they do not say anything is running now.
 # schedule_of entries share the original objective, lease, and automation memory.
 # Interval activities use an initial prompt date check because the installed app
 # miscalculates interval timezones. Preserve that check when reinstalling.

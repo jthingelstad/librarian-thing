@@ -16,6 +16,8 @@ outcomes these three already own.
 | **Improve Thingy** | `improve-thingy.md` | Are Thingy's answers grounded, cited, honest, and improving? |
 
 Calendar cadence: [generated schedule](SCHEDULE.md), sourced from `automations.toml`.
+Codex was paused on 2026-11-01, so none of the three has run on that calendar since;
+`ACTIVE` there is the approved plan, not a claim that an agent is running.
 
 Choose the owner by the primary failed outcome, not by the file being edited:
 

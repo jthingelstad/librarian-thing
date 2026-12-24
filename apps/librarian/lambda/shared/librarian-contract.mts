@@ -117,8 +117,8 @@ export const LIBRARIAN_CONTRACT_VERSION = '4.20.0';
 //  - wt-builder src/server/integrations/librarian.ts (/retrieve for Echoes;
 //    pins LIBRARIAN_CONTRACT_MAJOR by hand - a dropped major 409s Echoes
 //    on a send week)
-//  - at-builder src/server/librarian.ts (/retrieve for hooks and the
-//    prospecting tool loop; pins the version by hand)
+// (at-builder, which pinned the version by hand for /retrieve, retired on
+// 2026-10-11 and is no longer a consumer.)
 export const SUPPORTED_CONTRACT_MAJORS = ['2', '3', '4'];
 
 const string = { type: 'string' } as const;
@@ -420,7 +420,7 @@ export const LIBRARIAN_CONTRACT = {
       ),
       schema: ref('streamBase')
     },
-    // Service retrieval for trusted internal clients (wt-builder, at-builder). JSON-only.
+    // Service retrieval for trusted internal clients (wt-builder). JSON-only.
     '/retrieve': {
       actions: {},
       request: object(

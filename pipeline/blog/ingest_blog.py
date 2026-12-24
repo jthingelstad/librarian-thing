@@ -608,8 +608,9 @@ def main() -> int:
             for skipped in pages_excluded
         },
     }
-    # The nightly sync commits whatever changed: a manifest that differs only
-    # in its timestamp is left alone, so a quiet night makes no commit.
+    # A manifest that differs only in its timestamp is left alone, so a pull
+    # that found nothing new changes no file (the round absorbs what changed
+    # into the library; data/ left git on 2026-10-22).
     unchanged = {k: v for k, v in index.items() if k != "generated_at"} == new_index
     if not unchanged:
         new_index["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")

@@ -6,11 +6,11 @@ The AWS Lambda agent that answers reader questions against Jamie Thingelstad's p
 
 ## What it is
 
-Three Lambdas behind one CloudFormation stack:
+Three Lambda functions in one CloudFormation stack. HTTP is served by two native Lambda Web Functions behind CloudFront; API Gateway, the older auth and stream functions and the raw Function URL were retired on 2026-10-13:
 
-- **Auth Lambda** (REST via API Gateway) — handles Buttondown subscriber lookup, Fastmail/JMAP magic-link login, HMAC-signed session tokens, conversation list/get/create/rename/delete, profile updates, and per-answer feedback reactions.
-- **Stream Lambda** (Function URL, response streaming) — handles `/chat` (SSE-streamed agent loop with server-side conversation history), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON retrieval used by `wt-builder` for Echoes and other compose-time helpers), and `/mcp` (the MCP server binding the same tool registry for external AI clients).
-- **Eval Lambda** (DynamoDB Stream trigger) — reviews updated server-side conversations out of band and writes summary/quality metadata back to DynamoDB.
+- **Auth function** (`web-auth`) — handles Buttondown subscriber lookup, Fastmail/JMAP magic-link login, HMAC-signed session tokens, conversation list/get/create/rename/delete, profile updates, and per-answer feedback reactions.
+- **Archive function** (`web-archive`, response streaming) — handles `/chat` (SSE-streamed agent loop with server-side conversation history), `/welcome`, `/feedback`, `/retrieve` (hybrid JSON retrieval used by `wt-builder` for Echoes and other compose-time helpers), and `/tools/v1` (the IAM-signed door the thingelstad.com MCP at mcp.thingelstad.com calls for the same tool registry). The Librarian's own `/mcp` retired on 2026-12-06 and answers 410.
+- **Eval function** (DynamoDB Stream trigger) — reviews updated server-side conversations out of band and writes summary/quality metadata back to DynamoDB.
 
 > Historical note: the Dispatch feature was removed 2026-08; old dispatch rows expire via TTL.
 
@@ -33,7 +33,7 @@ apps/librarian/
 │   ├── prompts/      ← editable system prompts (packaged into both deployment artifacts)
 │   └── tests/        ← Node tests
 ├── infra/
-│   └── cloudformation.yaml   ← full stack: Lambdas, API Gateway, DynamoDB, IAM, CloudWatch
+│   └── cloudformation.yaml   ← full stack: Lambdas, DynamoDB, IAM, CloudWatch
 └── admin/            ← operator scripts for the live stack
 ```
 
@@ -127,7 +127,7 @@ mcp.thingelstad.com. The tool declarations it serves come from `/tools/v1`.
 - **Bedrock** — Cohere `embed-v4:0` at 1024 (the `us.` cross-region profile), Cohere `rerank-v3-5:0` (us-west-2), Claude Sonnet 4.6 (cross-region inference)
 - **DynamoDB** — conversation log, rate limits, per-user profile row
 - **S3** — pre-embedded corpus, graph artifacts
-- **API Gateway** + **Lambda Function URL** (response streaming) — two HTTP front doors; the Eval Lambda is event-driven by DynamoDB Streams
+- **Lambda Web Functions** behind CloudFront (auth, and archive with response streaming) — the two HTTP front doors; the Eval function is event-driven by DynamoDB Streams
 
 ## Environment
 
