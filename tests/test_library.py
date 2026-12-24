@@ -423,6 +423,19 @@ class BlogPruneTests(unittest.TestCase):
             self.assertFalse(gone.exists())
             self.assertFalse((blog / "posts" / "2014").exists())
 
+    def test_a_short_walk_deletes_nothing(self):
+        sys.path.insert(0, str(ROOT / "pipeline" / "blog"))
+        ingest = _load("ingest_blog_for_refusal", ROOT / "pipeline" / "blog" / "ingest_blog.py")
+        known = set(range(10_539))
+        self.assertIsNone(ingest.prune_refusal(known, known | {99_999}))
+        self.assertIsNone(ingest.prune_refusal(known, set(range(100, 10_539))))
+        # micro.blog's last page of 500 came back empty: 95% of the archive.
+        self.assertIn("did not see 539", ingest.prune_refusal(known, set(range(10_000))))
+        self.assertIn("under 90%", ingest.prune_refusal(known, set(range(500))))
+        self.assertIsNone(ingest.prune_refusal(set(), {1}))
+        with mock.patch.dict("os.environ", {"BLOG_PRUNE_MAX": "600"}):
+            self.assertIsNone(ingest.prune_refusal(known, set(range(10_000))))
+
 
 class FingerprintTests(unittest.TestCase):
     """A corpus is rebuilt when the library it would be built from moved:

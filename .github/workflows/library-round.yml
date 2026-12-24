@@ -176,6 +176,15 @@ jobs:
           ISSUE: ${{ steps.plan.outputs.issue }}
         run: |
           set -euo pipefail
+          # deploy.yml keeps one waiting run, so a new one would cancel a push
+          # that waits, and its code would not be live until the next push.
+          # That push builds what the library moved past, so leave it to it.
+          # A sent issue still starts its own: only that run ends the hold.
+          waiting="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?event=push&branch=main&per_page=5" --jq '[.workflow_runs[] | select(.status != "completed" and .status != "in_progress")][0].id // ""' || true)"
+          if [[ -z "$ISSUE" && -n "$waiting" ]]; then
+            echo "Run $waiting is waiting to deploy a push; it builds this too."
+            exit 0
+          fi
           args=(-f scope=library)
           if [[ -n "$ISSUE" ]]; then args+=(-f "issue=$ISSUE"); fi
           gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main "${args[@]}"

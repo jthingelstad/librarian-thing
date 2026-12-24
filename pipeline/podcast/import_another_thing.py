@@ -74,8 +74,11 @@ def episode_record(path: Path, source_dir: Path) -> dict[str, Any]:
     transcript_file = str(metadata.get("transcript") or "").strip()
     if transcript_file:
         transcript_path = (source_dir / transcript_file).resolve()
-        if transcript_path.exists():
-            transcript_text = transcript_path.read_text(encoding="utf-8").strip()
+        # A named transcript that is not there is a half-finished publish or a
+        # short clone. Failing keeps the words the library already holds.
+        if not transcript_path.is_file():
+            raise RuntimeError(f"{path.name} names a transcript that is missing: {transcript_file}")
+        transcript_text = transcript_path.read_text(encoding="utf-8").strip()
     transcript_url = f"{url}#transcript" if transcript_text else None
 
     return {
