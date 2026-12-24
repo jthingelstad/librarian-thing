@@ -128,7 +128,7 @@ test('a weekly form check on a subscriber answers active and mails nothing', asy
 // 2026-10-20: the Weekly Thing website enforces Turnstile. A weekly form post
 // with no token is refused before Buttondown hears of it; the same post from
 // Thingy's sign-in page still goes through in observe mode.
-test('a weekly form post without a token is refused by default; Thingy sign-in is not', async () => {
+test('a weekly form post without a token is refused by default, and so is Thingy’s sign-in', async () => {
   for (const action of ['subscribe', 'check', 'resend_confirmation']) {
     await withButtondown(
       { GET: [200, { email_address: 'reader@example.com', type: 'regular' }] },
@@ -149,9 +149,9 @@ test('a weekly form post without a token is refused by default; Thingy sign-in i
     { GET: [200, { email_address: 'reader@example.com', type: 'regular' }] },
     async (seen) => {
       const { status, body } = await postAuth({ action: 'check', email: 'reader@example.com', source: 'thingy' });
-      assert.notEqual(status, 403);
-      assert.notEqual(body.status, 'turnstile_failed');
-      assert.ok(seen.length >= 1, 'the Buttondown lookup ran');
+      assert.equal(status, 403);
+      assert.equal(body.status, 'turnstile_failed');
+      assert.deepEqual(seen, [], 'nothing reaches Buttondown');
     },
     null
   );

@@ -72,7 +72,9 @@ Parameters:
     Type: Number
     Default: 30
     MinValue: 1
-    Description: Maximum auth attempts per client identity per hour.
+    Description: >-
+      Maximum auth requests per client identity per hour, signing in apart:
+      that has the one sign-in standard's limits (shared/signin-limits.mts).
   TurnstileModeWeekly:
     Type: String
     Default: enforce
@@ -83,8 +85,8 @@ Parameters:
     Description: >-
       Turnstile mode for the Weekly Thing website's forms (every /auth source
       but thingy). Enforce refuses a missing or failed token; observe records
-      and lets everything through. Thingy sign-in keeps the observe default in
-      shared/turnstile.mts. Enforced 2026-10-20.
+      and lets everything through. Thingy sign-in enforces by the default in
+      shared/turnstile.mts (2026-12-24). Enforced 2026-10-20.
   ThingyMagicLinkFromEmail:
     Type: String
     Default: thingy@thingelstad.com

@@ -33,9 +33,9 @@
  * widget, so it never carries a token and must never be refused for that
  * (2026-11-28). It used to be counted as Thingy, which filled Thingy's
  * numbers with "missing" and would have refused it the day Thingy enforced.
- * Nothing proves a caller is that server: anyone can say the word. Today it
- * buys nothing a caller did not already get by saying `thingy`, which
- * observes too; see `turnstileSiteForSource`.
+ * Nothing proves a caller is that server: anyone can say the word and skip
+ * the check. It never mails a sign-in link (only `thingy` does); see
+ * `turnstileSiteForSource`.
  *
  * A pass counts only when Cloudflare saw the widget on one of our pages with
  * the action that page draws (`EXPECTED_WIDGETS`), as Cloudflare's docs ask.
@@ -61,10 +61,14 @@ export const TURNSTILE_SITE_KEY = '0x4AAAAAAFWqGqZVkNAWfIQn';
 export const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 /** The mode for a site with no override of its own. */
 export const DEFAULT_TURNSTILE_MODE: TurnstileMode = 'observe';
-/** The weekly site enforces unless the stack says otherwise (2026-10-20). */
+/**
+ * Both enforce unless the environment says otherwise: the weekly site since
+ * 2026-10-20, Thingy's sign-in since 2026-12-24 (Jamie: "with Turnstile
+ * enforced on Thingy now").
+ */
 export const DEFAULT_SITE_MODES: Readonly<Record<TurnstileSite, TurnstileMode | undefined>> = {
   weekly: 'enforce',
-  thingy: undefined
+  thingy: 'enforce'
 };
 /** The sites whose mode can be set: the two a person reaches through a widget. */
 export const TURNSTILE_SITES: readonly TurnstileSite[] = ['weekly', 'thingy'];

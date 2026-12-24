@@ -173,8 +173,9 @@ runtime secret; it was made with the `cf` CLI on Otto.
   (2026-11-28). `turnstileMode(site)` reads
   `TURNSTILE_MODE_<SITE>`, then `TURNSTILE_MODE`, then the site's default:
   `enforce` for `weekly` (Jamie, 2026-10-20: "On Weekly Thing website I
-  think we should start enforcing turnstile"), `DEFAULT_TURNSTILE_MODE`
-  (`observe`) for the others. The stack's `TurnstileModeWeekly` parameter
+  think we should start enforcing turnstile") and for `thingy` (Jamie,
+  2026-12-24: "with Turnstile enforced on Thingy now"),
+  `DEFAULT_TURNSTILE_MODE` (`observe`) for a check with no site. The stack's `TurnstileModeWeekly` parameter
   (`--turnstile-mode-weekly`, default `enforce`) sets the weekly one;
   observe checks, records and never refuses; enforce refuses a missing or
   failed token (403 `turnstile_failed`, a sentence pointing at Jamie's
@@ -202,6 +203,16 @@ runtime secret; it was made with the `cf` CLI on Otto.
   `script`, `bot`, `empty` or `other`, from the user agent) and `origin`
   (`listed`, `other` or `none`), and never the address, token, IP or raw
   user agent.
+- **Signing in follows the one sign-in standard** (Jamie, 2026-12-24: "I
+  dont' want unique signin limit enforcement per"), the same numbers in
+  Elixir, the thingelstad.com MCP, Release Notes and Road Sign Math
+  (`lambda/shared/signin-limits.mts`; never change one here alone). Emails
+  an hour: 5 to an address from one network (an IPv4 address or an IPv6
+  /64), 20 to that address in all, 20 from one network, 200 to addresses
+  with no Thingy memory row; a +tag, and dots at Gmail, count as the same
+  address. A code lasts 15 minutes and has 5 tries; wrong codes for an
+  address stop at 20 a day from one network and 100 in all, and the emailed
+  link still works. The per-IP `/auth` cap leaves these two actions alone.
 - **Limits beside it.** Subscribe and resend are capped per address
   (`SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX`, 5/hour) on top of the per-IP `/auth`
   cap.
@@ -322,7 +333,7 @@ resolved into plaintext configuration. A new credential goes into the secret (by
 | `THINGY_MAGIC_LINK_BASE_URL` | auth | The SITE ROOT (default `https://thingy.thingelstad.com/`): `shareUrl()` derives `/c/<token>` links from it, and `magicLinkBaseWithReturnPath()` forces `/signin/` onto emailed magic links regardless - do not point this at a path |
 | `THINGY_TINYLYTICS_EMAIL_SITE_UID` | auth | Optional Tinylytics site UID override for email tracking pixels; defaults to Thingy's public site UID |
 | `LOG_LEVEL` | both | `INFO` default |
-| `AUTH_RATE_LIMIT_MAX` | auth | Hourly cap per IP |
+| `AUTH_RATE_LIMIT_MAX` | auth | Hourly cap per IP on every `/auth` action but signing in (`shared/signin-limits.mts`) |
 | `SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX` | auth | Optional; hourly subscribe + resend cap per address, default 5 |
 | `TURNSTILE_MODE` | auth | Optional; `off` / `observe` / `enforce` for every site without its own setting, default `DEFAULT_TURNSTILE_MODE` in `shared/turnstile.mts` (`observe`) |
 | `TURNSTILE_MODE_WEEKLY`, `TURNSTILE_MODE_THINGY` | auth | Optional per-site overrides; the stack sets `TURNSTILE_MODE_WEEKLY` from `TurnstileModeWeekly` (`enforce` since 2026-10-20). `TURNSTILE_MODE_MCP` went with the MCP's email step on 2026-12-06 |
