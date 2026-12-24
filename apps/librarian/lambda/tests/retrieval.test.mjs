@@ -229,3 +229,17 @@ test('matchesFilters narrows by source kind, excluded issues, date and exact iss
   assert.equal(matchesFilters(older, { issueNumber: '351' }), false);
   assert.equal(matchesFilters(post, { issueNumber: 351 }), false);
 });
+
+test("a bare date's age is counted from today's Chicago date, not from UTC midnight", async () => {
+  const { sourceAgeLabel } = await import('../dist/shared/retrieval.mjs');
+  // 9pm on February 14 in Chicago is already February 15 in UTC: 44 days
+  // after January 1 where Jamie publishes, not 45 and an eighth.
+  const evening = Date.parse('2026-02-15T03:00:00Z');
+  assert.equal(sourceAgeLabel({ publish_date: '2026-01-01' }, evening), 'recent');
+  assert.equal(sourceAgeLabel({ publish_date: '2026-01-01' }, Date.parse('2026-02-15T07:00:00Z')), 'about 2 months old');
+  // A full timestamp is a moment and is measured as one.
+  assert.equal(sourceAgeLabel({ publish_date: '2026-01-01T00:00:00Z' }, evening), 'about 2 months old');
+  assert.equal(sourceAgeLabel({ publish_date: '2019-06-01' }, evening), 'about 7 years old');
+  assert.equal(sourceAgeLabel({ publish_date: '' }, evening), 'unknown age');
+  assert.equal(sourceAgeLabel({ publish_date: 'not a date' }, evening), 'unknown age');
+});

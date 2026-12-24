@@ -470,6 +470,54 @@ class RoundWorkflowTest(unittest.TestCase):
         self.assertIn("push:*) only=reference ;;", plan)
         self.assertIn("*) only=blog,weekly,another,things,reference,links ;;", plan)
 
+    def _plan(self, event: str, action: str = "", key: str = "", only: str = ""):
+        """Run the "What to pull" step's script as the runner would."""
+        script = self.by_name["What to pull"]["run"].replace("${{ github.event_name }}", event)
+        self.assertNotIn("${{", script)
+        with tempfile.TemporaryDirectory() as tmp:
+            output, env_file = Path(tmp) / "output", Path(tmp) / "env"
+            done = subprocess.run(
+                ["bash", "-c", script],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "ACTION": action,
+                    "ONLY": only,
+                    "ISSUE": "",
+                    "MICROBLOG_API_KEY": key,
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_ENV": str(env_file),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            outputs = dict(
+                line.split("=", 1) for line in output.read_text().splitlines() if "=" in line
+            )
+            return done, outputs, env_file.read_text() if env_file.exists() else ""
+
+    def test_a_blog_only_round_without_the_key_plans_nothing_and_says_why(self):
+        # grep -vx exits 1 when it prints nothing; under pipefail that ended
+        # the step before it wrote its outputs.
+        done, outputs, env = self._plan("repository_dispatch", action="blog-published")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs["only"], "")
+        self.assertIn("BLOG_PULL_SKIPPED=1", env)
+        self.assertIn("Blog pull skipped", done.stdout)
+        self.assertIn("Pulling: nothing", done.stdout)
+
+    def test_without_the_key_the_other_sources_are_still_pulled(self):
+        done, outputs, env = self._plan("schedule")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs["only"], "weekly,another,things,reference,links")
+        self.assertIn("BLOG_PULL_SKIPPED=1", env)
+
+    def test_with_the_key_the_blog_is_pulled(self):
+        done, outputs, env = self._plan("repository_dispatch", action="blog-published", key="k")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(outputs["only"], "blog")
+        self.assertEqual(env, "")
+
     def test_it_never_pushes(self):
         self.assertEqual(self.workflow["permissions"]["contents"], "read")
         self.assertNotIn("STUDIO_PAT_TOKEN", json.dumps(self.workflow))
