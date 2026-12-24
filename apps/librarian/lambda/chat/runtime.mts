@@ -59,7 +59,7 @@ import {
   passThroughPreflight
 } from '../shared/prompt-preflight.mjs';
 import { errorFields, truthyEnv } from '../shared/logging.mjs';
-import { READER_CLOSED, readerClosedStream } from '../shared/stream-cancel.mjs';
+import { READER_CLOSED, readerClosedStream, resultUnlessDeadline } from '../shared/stream-cancel.mjs';
 import { checkRateLimit } from '../shared/rate-limit.mjs';
 import {
   chatDailyQuota,
@@ -1345,21 +1345,25 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
   }, deadlineMs);
   let result;
   try {
-    result = await streamAgentAnswer(question, history, stream, {
-      readerContext,
-      scope,
-      mode: 'thingy',
-      preflight,
-      subscriberHash: `guest#${guestId}`,
-      requestId,
-      conversationId: '',
-      deadlineExceeded: () => deadlineExceeded,
-      toolNames: WEB_TOOLS
-    });
+    result = await resultUnlessDeadline(
+      streamAgentAnswer(question, history, stream, {
+        readerContext,
+        scope,
+        mode: 'thingy',
+        preflight,
+        subscriberHash: `guest#${guestId}`,
+        requestId,
+        conversationId: '',
+        deadlineExceeded: () => deadlineExceeded,
+        toolNames: WEB_TOOLS
+      }),
+      () => deadlineExceeded
+    );
   } finally {
     clearTimeout(deadlineTimer);
   }
-  if (deadlineExceeded) return;
+  // No result means the deadline ended a model call under way.
+  if (deadlineExceeded || !result) return;
   await writeSse(stream, 'citations', { citations: result.citations });
   await writeSse(stream, 'done', {
     request_id: requestId,
@@ -2003,22 +2007,28 @@ export async function handleStreamRequest(
     ).id;
     let result;
     try {
-      result = await streamAgentAnswer(question, history, stream, {
-        readerContext,
-        scope,
-        mode: modeAccess.mode,
-        preflight,
-        subscriberHash,
-        requestId,
-        conversationId,
-        deadlineExceeded: () => deadlineExceeded,
-        model: chatModel
-      });
+      // A deadline that lands during a model call makes that call throw
+      // (the stream's end aborts it). That is still the deadline: the turn
+      // is saved and logged as app_deadline_exceeded below, not as a 500.
+      result = await resultUnlessDeadline(
+        streamAgentAnswer(question, history, stream, {
+          readerContext,
+          scope,
+          mode: modeAccess.mode,
+          preflight,
+          subscriberHash,
+          requestId,
+          conversationId,
+          deadlineExceeded: () => deadlineExceeded,
+          model: chatModel
+        }),
+        () => deadlineExceeded
+      );
     } finally {
       clearTimeout(slowNoticeTimer);
       clearTimeout(deadlineTimer);
     }
-    if (deadlineExceeded) {
+    if (deadlineExceeded || !result) {
       outcomeStatus = 504;
       outcomeReason = 'deadline_exceeded';
       await recordUserConversationTurn({
@@ -2037,7 +2047,7 @@ export async function handleStreamRequest(
         toolTrace: result?.toolTrace || stampedToolTrace(),
         metrics: {
           ...(result?.metrics || {}),
-          model: result?.metrics?.model || agentModel(),
+          model: result?.metrics?.model || chatModel,
           duration_ms: Math.round(performance.now() - start),
           stop_reason: 'app_deadline_exceeded'
         },

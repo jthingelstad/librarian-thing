@@ -17,3 +17,23 @@ export const RESPONSE_ENDED = 'response_ended';
 export function readerClosedStream(signal: AbortSignal | undefined): boolean {
   return Boolean(signal?.aborted) && signal?.reason === READER_CLOSED;
 }
+
+/**
+ * The agent's result, or undefined when the agent failed because the route's
+ * own deadline had passed. The deadline ends the stream, the stream's close
+ * aborts its signal, and a model call in flight under that signal throws. That
+ * throw is the deadline's doing, so the route goes on to its deadline outcome
+ * (the turn saved, a 504) and never to request_failed. Any failure before the
+ * deadline is rethrown untouched.
+ */
+export async function resultUnlessDeadline<T>(
+  work: Promise<T>,
+  deadlineExceeded: () => boolean
+): Promise<T | undefined> {
+  try {
+    return await work;
+  } catch (error) {
+    if (!deadlineExceeded()) throw error;
+    return undefined;
+  }
+}

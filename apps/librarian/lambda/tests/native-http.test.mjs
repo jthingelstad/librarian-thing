@@ -393,3 +393,76 @@ test('a reader who leaves aborts with reader_closed; the server limit and the ro
   bare.abort();
   assert.equal(readerClosedStream(bare.signal), false, 'only a named reader_closed counts');
 });
+
+test('a deadline that lands during a model call is the deadline, never a failed request', async () => {
+  const { readerClosedStream, resultUnlessDeadline, RESPONSE_ENDED } = await import('../dist/shared/stream-cancel.mjs');
+  // A model call in flight: it settles only when its signal aborts, and then
+  // it throws, as the SDK does.
+  const modelCall = (signal) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Request was aborted.')), { once: true });
+    });
+
+  // The chat route's shape on the real server: its deadline timer ends the
+  // stream, the stream's close aborts the signal, the model call throws.
+  let outcome;
+  const settled = new Promise((resolve) => {
+    outcome = resolve;
+  });
+  const app = makeServer(
+    {
+      archive: async (_request, stream) => {
+        stream.start(200, { 'content-type': 'text/event-stream' });
+        stream.write('event: status\ndata: {}\n\n');
+        let deadlineExceeded = false;
+        const deadlineTimer = setTimeout(() => {
+          deadlineExceeded = true;
+          stream.write('event: error\ndata: {}\n\n');
+          stream.end();
+        }, 20);
+        try {
+          const result = await resultUnlessDeadline(modelCall(stream.signal), () => deadlineExceeded);
+          outcome({ result, deadlineExceeded, reason: stream.signal.reason, signal: stream.signal });
+        } catch (error) {
+          outcome({ error });
+        } finally {
+          clearTimeout(deadlineTimer);
+          if (!stream.writableEnded) stream.end();
+        }
+      }
+    },
+    300
+  );
+  const response = await app.request('/chat', { method: 'POST', body: '{}' });
+  await response.text();
+  const seen = await settled;
+  assert.equal(seen.error, undefined, 'the aborted model call does not reach the failure path');
+  assert.equal(seen.result, undefined);
+  assert.equal(seen.deadlineExceeded, true);
+  assert.equal(seen.reason, RESPONSE_ENDED);
+  assert.equal(readerClosedStream(seen.signal), false);
+
+  // Before the deadline, a failure is a failure and a result is a result.
+  const failure = new Error('overloaded');
+  await assert.rejects(
+    resultUnlessDeadline(Promise.reject(failure), () => false),
+    (error) => error === failure
+  );
+  assert.equal(await resultUnlessDeadline(Promise.resolve('answer'), () => false), 'answer');
+  // An answer that arrived is kept even when the deadline has just passed:
+  // the route decides what to do with it.
+  assert.equal(await resultUnlessDeadline(Promise.resolve('answer'), () => true), 'answer');
+});
+
+test('both chat routes run the agent through the deadline check', async () => {
+  // The routes cannot run here without the model, the corpora and the
+  // table, so the wiring is pinned by source: a streamAgentAnswer call that
+  // is not wrapped would log a deadline as request_failed again.
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../chat/runtime.mts', import.meta.url), 'utf8');
+  const calls = source.match(/streamAgentAnswer\(question, history, stream,/g) || [];
+  const wrapped = source.match(/resultUnlessDeadline\(\s*streamAgentAnswer\(question, history, stream,/g) || [];
+  assert.equal(calls.length, 2);
+  assert.equal(wrapped.length, 2);
+  assert.match(source, /stop_reason: 'app_deadline_exceeded'/);
+});
