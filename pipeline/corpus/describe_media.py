@@ -17,7 +17,9 @@ alt and captions — they never overwrite either.
 Resumable: the sidecar is flushed incrementally and existing keys are
 skipped, so re-running after new content only pays for new images. A
 permanent per-URL failure is recorded with an `error` so it is not retried
-forever; delete its entry to retry.
+forever; delete its entry to retry. A transient failure (a rate limit, a
+timeout, a dropped connection, a 5xx or an overload) is never recorded: the
+image has no entry, so the next run takes it again.
 
 The normal pass hands the API each image by URL, and the API refuses large
 or unusual files (a 7 MB TIFF served as image/jpeg, a HEIC) with a bare 400.
@@ -193,6 +195,26 @@ def inline_source(url: str) -> dict:
     }
 
 
+def transient(error: Exception) -> bool:
+    """A failure that says nothing about the image: a rate limit, a timeout
+    or dropped connection, a 5xx or an overload. It is never written to the
+    sidecar, where it would stand as the image's entry and stop every later
+    run from trying it."""
+    if isinstance(error, (anthropic.RateLimitError, anthropic.APIConnectionError)):
+        return True
+    if isinstance(error, anthropic.APIStatusError):
+        return error.status_code >= 500 or error.status_code in (408, 429)
+    return False
+
+
+def write_sidecar(sidecar: dict[str, dict]) -> None:
+    """Write the sidecar whole: to a file beside it, then renamed over it, so
+    a run that dies mid-write leaves the last good copy."""
+    temporary = SIDECAR.with_name(SIDECAR.name + ".tmp")
+    temporary.write_text(json.dumps(sidecar, indent=1, sort_keys=True) + "\n")
+    os.replace(temporary, SIDECAR)
+
+
 def describe(client: anthropic.Anthropic, url: str, source: dict | None = None) -> dict:
     response = client.messages.create(
         model=MODEL,
@@ -281,7 +303,7 @@ def main() -> int:
     flushed = time.monotonic()
 
     def flush() -> None:
-        SIDECAR.write_text(json.dumps(sidecar, indent=1, sort_keys=True) + "\n")
+        write_sidecar(sidecar)
 
     def work(url: str) -> None:
         nonlocal done, flushed
@@ -292,17 +314,14 @@ def main() -> int:
                 entry = describe(client, url)
         except ImageFailure as failure:
             entry = {"error": failure.code, "model": MODEL}
-        except anthropic.RateLimitError:
-            raise  # let the retry pass below pick these up
-        except anthropic.APIStatusError as error:
-            if error.status_code >= 500:
-                raise
-            # 4xx: the URL itself is bad for the API (dead image, unfetchable).
-            entry = {"error": f"api_{error.status_code}", "model": MODEL}
-        except anthropic.APIConnectionError:
-            raise
         except Exception as error:  # noqa: BLE001 - record and move on
-            entry = {"error": type(error).__name__, "model": MODEL}
+            if transient(error):
+                raise  # never recorded: the second pass, or the next run, retries
+            if isinstance(error, anthropic.APIStatusError):
+                # 4xx: the URL itself is bad for the API (dead image, unfetchable).
+                entry = {"error": f"api_{error.status_code}", "model": MODEL}
+            else:
+                entry = {"error": type(error).__name__, "model": MODEL}
         with lock:
             sidecar[url] = entry
             finished.add(url)
@@ -313,7 +332,9 @@ def main() -> int:
                 print(f"  {done}/{len(pending)}")
 
     # Two passes: the second retries anything a transient failure skipped.
+    # What is still failing after it keeps no entry (or the entry it had).
     finished: set[str] = set()
+    waiting: dict[str, str] = {}
     for attempt in (1, 2):
         todo = [u for u in pending if u not in finished]
         if not todo:
@@ -325,17 +346,17 @@ def main() -> int:
                     future.result()
                 except Exception as error:  # noqa: BLE001 - transient; next pass retries
                     if attempt == 2:
-                        with lock:
-                            if futures[future] not in sidecar:
-                                sidecar[futures[future]] = {
-                                    "error": type(error).__name__,
-                                    "model": MODEL,
-                                }
+                        waiting[futures[future]] = type(error).__name__
         flush()
 
     described = sum(1 for v in sidecar.values() if "description" in v)
     failed = sum(1 for v in sidecar.values() if "error" in v)
     print(f"done: {described} described, {failed} failed, sidecar {SIDECAR}")
+    if waiting:
+        kinds = ", ".join(sorted(set(waiting.values())))
+        print(
+            f"left for the next run: {len(waiting)} image(s) the API could not take now ({kinds})"
+        )
     return 0
 
 
