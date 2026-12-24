@@ -118,11 +118,82 @@ export interface PhotoViewResult {
   refused: RefusedPhoto[];
 }
 
+/**
+ * At most maxBytes of a response body. `complete` is false when the body
+ * held more: the rest is cancelled, never buffered, so a large file on an
+ * allowed host costs this function its cap and no more.
+ */
+export async function readBodyCapped(
+  res: Response,
+  maxBytes: number
+): Promise<{ buffer: Buffer<ArrayBuffer>; complete: boolean }> {
+  const reader = res.body?.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  if (!reader) return { buffer: Buffer.concat(chunks, total), complete: true };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { buffer: Buffer.concat(chunks, total), complete: true };
+    const room = maxBytes - total;
+    if (value.byteLength > room) {
+      if (room > 0) chunks.push(Buffer.from(value.subarray(0, room)));
+      total += Math.max(room, 0);
+      await reader.cancel().catch(() => {});
+      return { buffer: Buffer.concat(chunks, total), complete: false };
+    }
+    chunks.push(Buffer.from(value));
+    total += value.byteLength;
+  }
+}
+
+const MAX_REDIRECT_HOPS = 3;
+// Enough of a file to judge its type when its length already rules it out.
+const SNIFF_BYTES = 4096;
+
+/**
+ * Fetch an allowlisted image, checking every redirect hop against the same
+ * allowlist before the next request is made (as fetch_page does). With
+ * redirect: 'follow' an allowed host that redirected elsewhere was fetched
+ * wherever it pointed. Returns the response, or the reason it was refused.
+ */
+async function fetchAllowedImage(start: string, timeoutMs: number): Promise<Response | string> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let target = start;
+  for (let hop = 0; ; hop += 1) {
+    const res = await fetch(target, { signal, redirect: 'manual' });
+    if (res.status < 300 || res.status >= 400) return res;
+    await res.body?.cancel().catch(() => {});
+    if (hop >= MAX_REDIRECT_HOPS) return 'redirected too many times';
+    const location = res.headers.get('location') || '';
+    let next: string | null = null;
+    try {
+      // No location is no place to go: an empty one would resolve to here.
+      if (location) next = allowedImageUrl(new URL(location, target).href);
+    } catch {
+      /* not a usable location */
+    }
+    if (!next) return 'redirected off the archive image hosts';
+    target = next;
+  }
+}
+
+function declaredLength(res: Response): number {
+  const value = Number(res.headers.get('content-length'));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+// The proxy's address is built here from an allowlisted original, never
+// from caller input, so its own redirects are followed; its body is capped.
 async function fetchResized(originalUrl: string): Promise<{ buffer: Buffer<ArrayBuffer>; mimeType: string } | null> {
   try {
     const res = await fetch(resizeProxyUrl(originalUrl), { signal: AbortSignal.timeout(15_000), redirect: 'follow' });
     if (!res.ok) return null;
-    const buffer = Buffer.from(await res.arrayBuffer());
+    if (declaredLength(res) > VIEW_PHOTO_MAX_IMAGE_BYTES) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const { buffer, complete } = await readBodyCapped(res, VIEW_PHOTO_MAX_IMAGE_BYTES);
+    if (!complete) return null;
     const mimeType = sniffImageMime(buffer);
     return mimeType ? { buffer, mimeType } : null;
   } catch {
@@ -147,18 +218,27 @@ export async function fetchPhotos(urls: unknown): Promise<PhotoViewResult> {
       continue;
     }
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'follow' });
+      const res = await fetchAllowedImage(url, 10_000);
+      if (typeof res === 'string') {
+        refused.push({ url, reason: res });
+        continue;
+      }
       if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         refused.push({ url, reason: `fetch failed (${res.status})` });
         continue;
       }
-      let buffer = Buffer.from(await res.arrayBuffer());
+      // Never more than the cap in memory: a file whose length already
+      // rules it out gives only its first bytes, to judge its type.
+      const oversized = declaredLength(res) > VIEW_PHOTO_MAX_IMAGE_BYTES;
+      const read = await readBodyCapped(res, oversized ? SNIFF_BYTES : VIEW_PHOTO_MAX_IMAGE_BYTES);
+      let buffer = read.buffer;
       let mimeType = sniffImageMime(buffer);
       if (!mimeType) {
         refused.push({ url, reason: 'not an image (by content, not just headers)' });
         continue;
       }
-      if (buffer.length > VIEW_PHOTO_MAX_IMAGE_BYTES || buffer.length > budget) {
+      if (oversized || !read.complete || buffer.length > budget) {
         // An oversized original gets one more chance at viewing size.
         const resized = await fetchResized(url);
         if (!resized || resized.buffer.length > VIEW_PHOTO_MAX_IMAGE_BYTES || resized.buffer.length > budget) {

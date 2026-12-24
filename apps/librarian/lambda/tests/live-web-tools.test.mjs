@@ -80,3 +80,33 @@ test('the chat binds fetch_page and no web search tool', () => {
   assert.ok(names.includes('fetch_page'));
   assert.ok(!names.includes('web_search'));
 });
+
+test('fetch_page stops reading a page at its byte cap', async () => {
+  let pulled = 0;
+  let cancelled = false;
+  const head = new TextEncoder().encode('<html><head><title>Long page</title></head><body><p>First words.</p>');
+  const body = new ReadableStream(
+    {
+      pull(controller) {
+        // 5 MB in all, so a reader with no cap still finishes (and fails).
+        if (pulled > 5_000_000) return controller.close();
+        const chunk = pulled === 0 ? head : new TextEncoder().encode('<p>more words</p>'.repeat(4000));
+        pulled += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  const page = new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  await withFetch([page], async () => {
+    const result = await fetchPage({ url: 'https://www.thingelstad.com/2026/10/07/long-post.html' });
+    assert.equal(result.error, undefined);
+    assert.equal(result.source.subject, 'Long page');
+    assert.match(result.source.text, /First words\./);
+    assert.ok(cancelled, 'the rest of the body is cancelled, not read');
+    assert.ok(pulled <= 600000 + 2 * 68000, `pulled ${pulled} bytes`);
+  });
+});

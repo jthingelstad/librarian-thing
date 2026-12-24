@@ -21,7 +21,7 @@ import {
   trimTerm,
   urlShaped
 } from './matcher.mjs';
-import { allowedImageUrl, imageUrlRefusal } from './photo-view.mjs';
+import { allowedImageUrl, imageUrlRefusal, readBodyCapped } from './photo-view.mjs';
 import {
   compactReaders,
   corpusReaders,
@@ -5556,7 +5556,10 @@ async function toolFetchPage(input: ToolArgs = {}) {
     if (!/text\/html|text\/plain|application\/xhtml/i.test(contentType)) {
       return { error: `fetch_page reads pages, not ${contentType.split(';')[0] || 'binary content'}.` };
     }
-    const raw = (await response.text()).slice(0, FETCH_PAGE_MAX_BYTES);
+    // Read no more than the cap: response.text() buffered the whole body
+    // before the slice.
+    const body = await readBodyCapped(response, FETCH_PAGE_MAX_BYTES);
+    const raw = new TextDecoder('utf-8').decode(body.buffer);
     const text = htmlToText(raw).slice(0, FETCH_PAGE_TEXT_CHARS);
     if (!text) return { error: 'The page had no readable text.' };
     // first_party stays in the result (its outputSchema names it); it is
