@@ -50,6 +50,23 @@ class MarkdownLinkScannerTests(unittest.TestCase):
         self.assertEqual([image["url"] for image in core.extract_images(L7)], IMAGES)
         self.assertEqual(core.extract_images(L7)[0]["alt"], "Banff")
 
+    def test_an_image_is_its_src_never_its_data_src(self):
+        body = (
+            '<img data-src="https://cdn.example/placeholder.gif" data-alt="lazy" '
+            'src="https://cdn.example/real.jpg" alt="A dock">'
+        )
+        self.assertEqual(
+            core.extract_images(body), [{"url": "https://cdn.example/real.jpg", "alt": "A dock"}]
+        )
+        # A tag with only a data-src has no source to record.
+        self.assertEqual(core.extract_images('<img data-src="https://cdn.example/p.gif">'), [])
+        video = '<video data-poster="https://cdn.example/p.gif" src="https://cdn.example/v.mp4">'
+        self.assertEqual(core.extract_video_posters(video), [])
+        self.assertEqual(
+            core.extract_posterless_videos(video),
+            [{"url": "https://cdn.example/v.mp4", "video_url": "https://cdn.example/v.mp4"}],
+        )
+
     def test_link_kinds_and_spans(self):
         links = markdown_links(L7)
         kinds = [link.kind for link in links]

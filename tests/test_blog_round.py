@@ -311,6 +311,35 @@ class AltSpliceTests(unittest.TestCase):
         self.assertIsNone(guards.splice_alt(body, self.SRC, 'A "dock"')[0])
         self.assertIsNone(guards.splice_alt(body, self.SRC, "A [dock]")[0])
 
+    def test_refuses_an_apostrophe_inside_a_single_quoted_alt(self):
+        body = f"<img src='{self.SRC}' alt=''>"
+        edited, why = guards.splice_alt(body, self.SRC, "Jamie's dog")
+        self.assertIsNone(edited)
+        self.assertIn("single quotes", why)
+        # The same alt is fine where the quotes are double, or there is no alt yet.
+        double = f'<img src="{self.SRC}" alt="">'
+        self.assertEqual(
+            guards.splice_alt(double, self.SRC, "Jamie's dog")[0],
+            f'<img src="{self.SRC}" alt="Jamie\'s dog">',
+        )
+        bare = f"<img src='{self.SRC}'>"
+        self.assertEqual(
+            guards.splice_alt(bare, self.SRC, "Jamie's dog")[0],
+            f"<img src='{self.SRC}' alt=\"Jamie's dog\">",
+        )
+        # And a single-quoted alt takes an alt with no apostrophe as before.
+        self.assertEqual(
+            guards.splice_alt(body, self.SRC, "A dock")[0], f"<img src='{self.SRC}' alt='A dock'>"
+        )
+
+    def test_reads_src_and_alt_not_data_src_and_data_alt(self):
+        placeholder = "https://www.thingelstad.com/uploads/2026/placeholder.gif"
+        body = f'<img data-src="{placeholder}" data-alt="lazy" src="{self.SRC}" alt="">'
+        edited, why = guards.splice_alt(body, self.SRC, "A dock")
+        self.assertEqual(why, "ok")
+        self.assertEqual(edited, body.replace('alt=""', 'alt="A dock"'))
+        self.assertIsNone(guards.splice_alt(body, placeholder, "A dock")[0])
+
     def test_only_alt_changed(self):
         before = f'Hello.\n<img src="{self.SRC}" alt="">'
         self.assertTrue(
