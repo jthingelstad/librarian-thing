@@ -5,6 +5,7 @@ import {
   compileLiteral,
   compileQuery,
   defaultMatchMode,
+  foldQuery,
   MatchInputError,
   normalizeMatchMode
 } from '../dist/shared/matcher.mjs';
@@ -273,4 +274,12 @@ test('a schemeless url keeps its slashes; case_sensitive holds for slash sides (
   assert.equal(goRust.matches('rust on the car'), false, 'the Rust side keeps the case flag');
   const ens = m('ENS/POAP', { aliases: aliasesFor('ENS/POAP'), caseSensitive: true });
   assert.ok(ens.matches('the ethereum name service'), 'table aliases stay case-insensitive');
+});
+
+test('foldQuery decodes an entity once', () => {
+  assert.equal(foldQuery('AT&amp;T'), 'AT&T');
+  assert.equal(foldQuery('simply&nbsp;great'), 'simply great');
+  assert.equal(foldQuery('simply\u00A0great'), 'simply great');
+  // "&amp;nbsp;" is the text "&nbsp;", never a space.
+  assert.equal(foldQuery('the &amp;nbsp; entity'), 'the &nbsp; entity');
 });

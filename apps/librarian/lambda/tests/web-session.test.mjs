@@ -79,7 +79,8 @@ test('withSessionCookie sets a Host-prefixed HttpOnly cookie and replaces prior 
 
 test('withClearedSessionCookie expires the cookie', () => {
   const response = withClearedSessionCookie({ statusCode: 200, headers: {}, body: '{}' });
-  assert.match(response.cookies[0], new RegExp(`^${SESSION_COOKIE.replace(/[$-]/g, '\\$&')}=; .*Max-Age=0`));
+  assert.ok(response.cookies[0].startsWith(`${SESSION_COOKIE}=; `));
+  assert.match(response.cookies[0], /Max-Age=0/);
 });
 
 test('an invalid bearer wins and never falls back to the cookie', () => {

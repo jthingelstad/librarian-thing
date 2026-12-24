@@ -211,12 +211,14 @@ const PHRASE_GAP = '(?:&(?:amp|nbsp|quot|apos|#\\d+);|[^\\p{L}\\p{N}])+';
 
 // The query side of the fold: accents off, curly quotes and dashes to
 // their plain forms. typedChar then accepts every form on the text side.
+// &amp; is decoded after &nbsp;, so each entity is decoded once and a typed
+// "&amp;nbsp;" stays the text "&nbsp;".
 export function foldQuery(value: unknown) {
   return String(value || '')
     .normalize('NFD')
     .replace(/\p{M}+/gu, '')
-    .replace(/&amp;/gi, '&')
     .replace(/&nbsp;| /gi, ' ')
+    .replace(/&amp;/gi, '&')
     .replace(/[‘’ʼ′]/g, "'")
     .replace(/[“”„″]/g, '"')
     .replace(/[‐-―−]/g, '-');
