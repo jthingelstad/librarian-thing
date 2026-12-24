@@ -22,6 +22,11 @@ DOCUMENTS = Path(__file__).with_name("iam")
 BOUNDARIES = {
     "LibrarianFunctionRole": ("WeeklyThingLibrarianRuntimeBoundary", "runtime-boundary"),
 }
+# Managed policies this file once installed and nothing uses now. `apply`
+# deletes one that is still there (never one that is attached to anything)
+# and `verify` fails while one exists. The evaluation boundary capped
+# BedrockEvaluationRole, which left the stack on 2026-12-24.
+RETIRED_POLICIES = ("WeeklyThingLibrarianEvaluationBoundary",)
 DEPLOY_POLICY = "WeeklyThingLibrarianDeployScoped"
 PUBLISHING_BUS = f"arn:aws:events:us-east-1:{ACCOUNT}:event-bus/thingelstad-publishing"
 NATIVE_CFN_POLICY = "WeeklyThingLibrarianNativeCloudFormation"
@@ -126,6 +131,55 @@ def simulate(session: boto3.Session) -> None:
             False,
             {},
         ),
+        # Dispatch left in 2026-08. The Lambdas only delete the artifact a
+        # historical dispatch row names (profile deletion), and call Cohere
+        # alone on Bedrock: Claude runs on the Anthropic API (2026-12-24).
+        *[
+            ("runtime-boundary", action, resource, allowed, {})
+            for action, resource, allowed in (
+                (
+                    "s3:DeleteObject",
+                    "arn:aws:s3:::weekly-thing-librarian/artifacts/dispatches/test.json",
+                    True,
+                ),
+                (
+                    "s3:GetObject",
+                    "arn:aws:s3:::weekly-thing-librarian/artifacts/dispatches/test.json",
+                    False,
+                ),
+                (
+                    "s3:PutObject",
+                    "arn:aws:s3:::weekly-thing-librarian/artifacts/dispatches/test.json",
+                    False,
+                ),
+                (
+                    "bedrock:InvokeModel",
+                    f"arn:aws:bedrock:us-east-1:{ACCOUNT}:inference-profile/us.cohere.embed-v4:0",
+                    True,
+                ),
+                (
+                    "bedrock:InvokeModel",
+                    "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0",
+                    True,
+                ),
+                ("bedrock:Rerank", "*", True),
+                (
+                    "bedrock:InvokeModel",
+                    f"arn:aws:bedrock:us-east-1:{ACCOUNT}:inference-profile/us.anthropic.claude-sonnet-4-6",
+                    False,
+                ),
+                (
+                    "bedrock:InvokeModel",
+                    "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
+                    False,
+                ),
+                (
+                    "bedrock:InvokeModelWithResponseStream",
+                    f"arn:aws:bedrock:us-east-1:{ACCOUNT}:inference-profile/us.cohere.embed-v4:0",
+                    False,
+                ),
+            )
+        ],
         # The library: CI downloads it to build the corpus and its pull
         # round uploads it (If-Match). Nothing else under artifacts/ opens up.
         (
@@ -543,6 +597,36 @@ def put_managed(iam, name: str, body: dict) -> str:
     return arn
 
 
+def retired_policy(iam, name: str) -> dict | None:
+    """A retired managed policy that still exists, with what holds it."""
+    arn = POLICY_PREFIX + name
+    try:
+        body = managed_document(iam, arn)
+    except iam.exceptions.NoSuchEntityException:
+        return None
+    attached = [
+        entity
+        for page in iam.get_paginator("list_entities_for_policy").paginate(PolicyArn=arn)
+        for key in ("PolicyGroups", "PolicyUsers", "PolicyRoles")
+        for entity in page[key]
+    ]
+    return {"arn": arn, "document": body, "attached": attached}
+
+
+def delete_retired(iam, name: str) -> bool:
+    """Delete a retired managed policy. Refuses one anything still uses."""
+    found = retired_policy(iam, name)
+    if found is None:
+        return False
+    if found["attached"]:
+        raise RuntimeError(f"{name} is retired but still attached: {found['attached']}")
+    for version in iam.list_policy_versions(PolicyArn=found["arn"])["Versions"]:
+        if not version["IsDefaultVersion"]:
+            iam.delete_policy_version(PolicyArn=found["arn"], VersionId=version["VersionId"])
+    iam.delete_policy(PolicyArn=found["arn"])
+    return True
+
+
 def stack_roles(session: boto3.Session) -> dict[str, str]:
     cfn = session.client("cloudformation")
     return {
@@ -559,6 +643,8 @@ def apply(session: boto3.Session, snapshot_dir: Path) -> None:
     snapshot_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = snapshot_dir / f"iam-before-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
     snapshot = {name: role_snapshot(iam, name) for name in [DEPLOY_ROLE, CFN_ROLE, *roles.values()]}
+    # A retired policy's document goes in the snapshot before it is deleted.
+    snapshot["retired_policies"] = {name: retired_policy(iam, name) for name in RETIRED_POLICIES}
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(snapshot, handle, indent=2, default=str)
     print(f"IAM rollback metadata: {path}")
@@ -598,6 +684,10 @@ def apply(session: boto3.Session, snapshot_dir: Path) -> None:
             iam.detach_role_policy(RoleName=DEPLOY_ROLE, PolicyArn=old)
     for old in snapshot[DEPLOY_ROLE]["inline"]:
         iam.delete_role_policy(RoleName=DEPLOY_ROLE, PolicyName=old)
+    # Last, once the CloudFormation role's policy no longer names them.
+    for name in RETIRED_POLICIES:
+        if delete_retired(iam, name):
+            print(f"Deleted retired managed policy: {name}")
     verify(session)
 
 
@@ -625,6 +715,8 @@ def verify(session: boto3.Session) -> None:
             == POLICY_PREFIX + name
         )
         assert managed_document(iam, POLICY_PREFIX + name) == document(filename)
+    for name in RETIRED_POLICIES:
+        assert retired_policy(iam, name) is None, f"Retired policy still exists: {name}"
     print("Live IAM matches reviewed source; no inherited deployment policies")
 
 
