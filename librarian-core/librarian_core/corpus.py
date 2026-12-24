@@ -3755,7 +3755,7 @@ def _podcast_show_note_links(
             target_source_kind = "blog"
         elif domain == "weekly.thingelstad.com":
             target_source_kind = "weekly_thing"
-        elif domain != "another.thingelstad.com" and domain.endswith("thingelstad.com"):
+        elif domain != "another.thingelstad.com" and domain.endswith(".thingelstad.com"):
             target_source_kind = "site"
         link_kind = (
             "internal" if domain == "another.thingelstad.com" or target_source_kind else "external"

@@ -548,11 +548,14 @@ def extract_domains(links: list[dict]) -> list[str]:
 
 def count_words(markdown_body: str) -> int:
     """Word count after stripping HTML, markdown image syntax, URLs, Buttondown
-    template tags, and HTML comments. Used in archive front matter and stats."""
-    text = re.sub(r"<[^>]+>", " ", markdown_body)
+    template tags, and HTML comments. Used in archive front matter and stats.
+
+    A comment is dropped whole, across lines and past any ``>`` inside it.
+    As its own later pass it never matched: the tag pattern had already cut
+    the comment at its first ``>`` and left the rest to be counted."""
+    text = re.sub(r"<!--.*?--!?>|<[^>]+>", " ", markdown_body, flags=re.DOTALL)
     text = re.sub(r"!\[[^\]]*\]\([^)]+\)", " ", text)
     text = re.sub(r"https?://\S+", " ", text)
     text = re.sub(r"\{\{[^}]*\}\}", " ", text)
     text = re.sub(r"\{%[^%]*%\}", " ", text)
-    text = re.sub(r"<!--.*?-->", " ", text)
     return len(text.split())
