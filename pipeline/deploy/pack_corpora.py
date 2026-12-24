@@ -97,7 +97,8 @@ def packed_version(s3, bucket: str, key: str) -> str | None:
 
 
 def refresh_pack(s3, bucket: str, name: str, force: bool = False) -> bool:
-    """Bring one corpus's pack up to date; True when it was written."""
+    """Bring one corpus's pack up to date; True when it was written, False
+    when it was current or the corpus cannot be packed."""
     source_key, key = CORPUS_PREFIX + name, pack_key(name)
     live = s3.head_object(Bucket=bucket, Key=source_key)["VersionId"]
     if not force and packed_version(s3, bucket, key) == live:
@@ -106,7 +107,14 @@ def refresh_pack(s3, bucket: str, name: str, force: bool = False) -> bool:
     # The version read is the version stamped, whatever is uploaded meanwhile.
     source = s3.get_object(Bucket=bucket, Key=source_key)
     version = source["VersionId"]
-    body = pack_corpus(source["Body"].read(), version)
+    try:
+        body = pack_corpus(source["Body"].read(), version)
+    except ValueError as error:
+        # An empty corpus (no Linking Things snapshot) or one with a chunk
+        # that has no vector is still served, from its JSON. An older pack
+        # left behind names another version, so the Lambda never reads it.
+        print(f"::warning::{source_key} is not packed and loads as JSON: {error}")
+        return False
     s3.put_object(
         Bucket=bucket,
         Key=key,

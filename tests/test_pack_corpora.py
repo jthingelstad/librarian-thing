@@ -70,6 +70,15 @@ def test_the_vectors_start_on_a_float_boundary(version):
     assert (len(pack) - 2 * 3 * 4) % 4 == 0
 
 
+@pytest.mark.parametrize("chunks", [[], [{"id": "a", "text": "no vector"}]])
+def test_a_corpus_that_cannot_be_packed_never_stops_a_deploy(chunks, capsys):
+    s3 = live()
+    s3.objects["artifacts/corpus.json"]["Body"] = json.dumps({"chunks": chunks}).encode()
+    assert not pack_corpora.refresh_pack(s3, "bucket", "corpus.json")
+    assert not s3.puts
+    assert "loads as JSON" in capsys.readouterr().out
+
+
 def test_an_access_error_is_not_read_as_a_missing_pack():
     class Denied(FakeS3):
         def head_object(self, Bucket, Key):
