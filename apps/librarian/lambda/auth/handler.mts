@@ -259,7 +259,9 @@ export function entitlementsForSessionPayload(payload: JsonRecord, nowSeconds = 
 // every mint were write-only - sign-out cleared the cookie but the token
 // (and the localStorage legacy copy) kept working, and refresh_session
 // would slide it forever. Refresh/probe now require the row; sign-out
-// deletes it. Verification elsewhere stays HMAC-only (per-request Dynamo
+// deletes it, and so does the refresh that replaces it
+// (endReplacedSessionRow). A missing row is an ended session, never a
+// tolerated one: every token with a sid had its row written at mint. Verification elsewhere stays HMAC-only (per-request Dynamo
 // reads aren't worth it at this scale) - revocation bounds a stolen
 // token to the CURRENT 30-day window instead of forever.
 async function sessionRowActive(sessionId: unknown) {
@@ -298,6 +300,48 @@ async function deleteSessionRow(sessionId: unknown) {
   }
 }
 
+// A refresh replaces a session: the row the presented token names ends when
+// the new one is issued, so a copy of the older token refreshes nothing
+// afterwards (before this, every refresh left its old row active, and
+// sign-out deleted only the newest one). The delete is conditional on the
+// row existing, which makes it the tie-break when one token is refreshed
+// twice at the same moment: Dynamo lets exactly one delete succeed.
+//   'ended'     - this request ended the row; it may issue the new session.
+//   'gone'      - the row was already ended (another refresh, or a sign-out,
+//                 won); this request must not issue one.
+//   'unchecked' - nothing to end or no answer: no table, a token from before
+//                 session ids (no sid, so it never had a row), or a Dynamo
+//                 error. sessionRowActive lets the same three through, and
+//                 for the same reason: a Dynamo hiccup must not sign
+//                 everyone out. The old row then lives until its own expiry.
+async function endReplacedSessionRow(sessionId: unknown): Promise<'ended' | 'gone' | 'unchecked'> {
+  const tableName = process.env.TABLE_NAME;
+  const sid = String(sessionId || '');
+  if (!tableName || !sid) return 'unchecked';
+  try {
+    await dynamodb.send(
+      new DeleteItemCommand({
+        TableName: tableName,
+        Key: { pk: dynamoString(`session#${sid}`), sk: dynamoString('session') },
+        ConditionExpression: 'attribute_exists(pk)'
+      })
+    );
+    return 'ended';
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'ConditionalCheckFailedException') return 'gone';
+    logEvent('warning', 'session_row_replace_failed', errorFields(error, {}));
+    return 'unchecked';
+  }
+}
+
+// The answer for a session that is over (signed out, expired, or replaced by
+// a refresh): the probe's calm signed-out 200 with the cookie cleared, or the
+// 401 the refresh action has always given. The web client handles both.
+function sessionEndedResponse(event: LibrarianHttpEvent, asSession: boolean) {
+  if (asSession) return withClearedSessionCookie(jsonResponse(200, { authenticated: false }, event));
+  return jsonResponse(401, { error: 'Sign in again to continue.' }, event);
+}
+
 // A sliding session may be re-minted for at most 90 days from the original
 // magic-link sign-in; past that, a clean re-auth is required.
 const SESSION_SLIDE_MAX_SECONDS = 90 * 24 * 60 * 60;
@@ -314,8 +358,7 @@ async function refreshSession(event: LibrarianHttpEvent, body: JsonRecord, start
   }
   if (!(await sessionRowActive(payload.sid))) {
     logEvent('info', 'auth_refresh_session_revoked', { subscriber_hash: payload.sub });
-    if (asSession) return withClearedSessionCookie(jsonResponse(200, { authenticated: false }, event));
-    return jsonResponse(401, { error: 'Sign in again to continue.' }, event);
+    return sessionEndedResponse(event, asSession);
   }
   const nowForAge = Math.floor(Date.now() / 1000);
   const authAt = Number(payload.auth_at || payload.iat || nowForAge);
@@ -391,7 +434,20 @@ async function refreshSession(event: LibrarianHttpEvent, body: JsonRecord, start
   };
   const subscriberHash = String(payload.sub);
   const { sessionId, expiresAt, token } = createSessionTokenForSub(subscriberHash, undefined, claims);
+  // Order: write the new row, then end the old one, then answer. Ending the
+  // old row first would leave the reader with no session at all if the write
+  // after it failed. This way a failure between the two steps leaves the old
+  // row active and the reader's token still good; the new row is an orphan
+  // whose token never left this function, and it expires on its own.
   await recordSessionForSub(sessionId, payload.sub, expiresAt);
+  if ((await endReplacedSessionRow(payload.sid)) === 'gone') {
+    // Another refresh of this token (or a sign-out) ended the row between
+    // the check above and here. That request won; take back the row just
+    // written and answer as for any ended session.
+    await deleteSessionRow(sessionId);
+    logEvent('info', 'auth_refresh_session_replaced', { subscriber_hash: payload.sub });
+    return sessionEndedResponse(event, asSession);
+  }
   const memory = await getUserMemory(payload.sub);
   logEvent('info', 'auth_refreshed', {
     subscriber_hash: payload.sub,
