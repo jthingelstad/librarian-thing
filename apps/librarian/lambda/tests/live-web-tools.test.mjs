@@ -75,6 +75,35 @@ test("fetch_page reads a fresh post on Jamie's blog", async () => {
   });
 });
 
+test('fetch_page drops a script whose end tag carries a space or an attribute', async () => {
+  const page = new Response(
+    '<html><head><title>T</title><style>p { color: red }</style ></head><body>' +
+      '<script>var hidden = 1;</script ><p>One.</p>' +
+      '<SCRIPT>var shouting = 2;</SCRIPT foo="bar"><p>Two.</p>' +
+      '<script>var plain = 3;</script><p>Three.</p></body></html>',
+    { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+  );
+  await withFetch([page], async () => {
+    const { source } = await fetchPage({ url: 'https://www.thingelstad.com/2026/12/24/scripts.html' });
+    assert.equal(source.text, 'T One.' + '\n' + 'Two.' + '\n' + 'Three.');
+  });
+});
+
+test('fetch_page decodes each entity once: an escaped entity stays text', async () => {
+  const page = new Response(
+    '<html><body><p>Write &amp;lt;b&amp;gt; for bold, &amp;amp; for an ampersand.</p>' +
+      '<p>Tom &amp; Jerry &lt;3 &quot;cheese&quot; &#39;n&#39; crackers&nbsp;too.</p></body></html>',
+    { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+  );
+  await withFetch([page], async () => {
+    const { source } = await fetchPage({ url: 'https://www.thingelstad.com/2026/12/24/entities.html' });
+    assert.equal(
+      source.text,
+      'Write &lt;b&gt; for bold, &amp; for an ampersand.' + '\n' + 'Tom & Jerry <3 "cheese" \'n\' crackers too.'
+    );
+  });
+});
+
 test('the chat binds fetch_page and no web search tool', () => {
   const names = availableToolSpecs().map((spec) => spec.toolSpec?.name);
   assert.ok(names.includes('fetch_page'));

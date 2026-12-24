@@ -5499,19 +5499,22 @@ function pageTitle(html: string) {
   return (match?.[1] || '').replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
+// An end tag is matched as a browser reads it (`</script >` and
+// `</script x>` close the element too), and `&amp;` is decoded last, so
+// `&amp;lt;` reads `&lt;`, the text the page shows, and never becomes a `<`.
 function htmlToText(html: string) {
   return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script\b[^>]*>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style\b[^>]*>/gi, ' ')
     .replace(/<(?:nav|header|footer|aside)[\s\S]*?<\/(?:nav|header|footer|aside)>/gi, ' ')
     .replace(/<br\s*\/?\s*>|<\/p>|<\/h[1-6]>|<\/li>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
     .replace(/[ \t]+/g, ' ')
     .replace(/\s*\n\s*/g, '\n')
     .trim();

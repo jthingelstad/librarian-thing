@@ -16,6 +16,14 @@ test('cleanTagSegment preserves casing and strips unsafe chars', () => {
   assert.equal(cleanTagSegment(''), '');
   assert.equal(cleanTagSegment(null), '');
   assert.equal(cleanTagSegment('a'.repeat(200)).length, 80);
+  // Whitespace and every C0 control character turn into the separator, one
+  // code point at a time.
+  for (let code = 0; code <= 0xa0; code += 1) {
+    const char = String.fromCharCode(code);
+    const separator = code < 0x20 || /\s/.test(char) || char === ':' || char === '-';
+    const expected = separator ? 'a-b' : `a${char}b`;
+    assert.equal(cleanTagSegment(`a${char}b`), expected, `U+${code.toString(16).padStart(4, '0')}`);
+  }
 });
 
 test('sanitizeAttribution returns null for non-objects and empty input', () => {
