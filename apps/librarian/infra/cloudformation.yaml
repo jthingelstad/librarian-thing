@@ -259,14 +259,12 @@ Resources:
                   - !Sub arn:aws:s3:::${CorpusBucket}/${ReferenceCorpusKey}
                   - !Sub arn:aws:s3:::${CorpusBucket}/${LinksCorpusKey}
                   - !Sub arn:aws:s3:::${CorpusBucket}/${KeywordIndexKey}
-                  - !Sub arn:aws:s3:::${CorpusBucket}/artifacts/dispatches/*
-              # Dispatch was removed 2026-08; profile deletion still cleans
-              # up historical dispatch artifacts, so keep delete access here.
+              # Dispatch was removed 2026-08 and nothing reads or writes its
+              # artifacts. Profile deletion still deletes the artifact a
+              # historical dispatch row names (shared/profile-deletion.mts),
+              # so the delete stays.
               - Effect: Allow
-                Action:
-                  - s3:PutObject
-                  - s3:GetObject
-                  - s3:DeleteObject
+                Action: s3:DeleteObject
                 Resource:
                   - !Sub arn:aws:s3:::${CorpusBucket}/artifacts/dispatches/*
               # The Claude entries are unused since the 2026-10 move to the
@@ -382,61 +380,6 @@ Resources:
     Properties:
       QueueName: weekly-thing-librarian-eval-dlq
       MessageRetentionPeriod: 1209600
-
-  BedrockEvaluationRole:
-    Type: AWS::IAM::Role
-    Properties:
-      PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/WeeklyThingLibrarianEvaluationBoundary
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: bedrock.amazonaws.com
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: ThingyBedrockEvaluationAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - s3:GetObject
-                Resource:
-                  - !Sub arn:aws:s3:::${CorpusBucket}/eval/datasets/*
-              - Effect: Allow
-                Action:
-                  - s3:PutObject
-                  - s3:GetObject
-                Resource:
-                  - !Sub arn:aws:s3:::${CorpusBucket}/eval/runs/*
-              - Effect: Allow
-                Action:
-                  - s3:ListBucket
-                Resource:
-                  - !Sub arn:aws:s3:::${CorpusBucket}
-                Condition:
-                  StringLike:
-                    s3:prefix:
-                      - eval/datasets/*
-                      - eval/runs/*
-              - Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                Resource:
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-4-6
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-opus-4-6-v1
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-pro-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-sonnet-4-6
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-opus-4-6-v1
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-opus-4-6-v1
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-opus-4-6-v1
 
   NativeSourceBucket:
     Type: AWS::S3::Bucket
@@ -1017,9 +960,6 @@ Outputs:
   LibrarianStreamUrl:
     Description: Streaming URL for the Archive Librarian chat API.
     Value: https://librarian.thingelstad.com
-  BedrockEvalRoleArn:
-    Description: IAM role ARN used by on-demand Bedrock Model Evaluation jobs.
-    Value: !GetAtt BedrockEvaluationRole.Arn
   LibrarianGoldenRetrieveSecretArn:
     Description: ARN of the generated credential used exclusively by the live retrieval golden harness.
     Value: !Ref LibrarianGoldenRetrieveSecret

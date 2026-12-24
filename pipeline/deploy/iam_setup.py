@@ -21,7 +21,6 @@ POLICY_PREFIX = f"arn:aws:iam::{ACCOUNT}:policy/"
 DOCUMENTS = Path(__file__).with_name("iam")
 BOUNDARIES = {
     "LibrarianFunctionRole": ("WeeklyThingLibrarianRuntimeBoundary", "runtime-boundary"),
-    "BedrockEvaluationRole": ("WeeklyThingLibrarianEvaluationBoundary", "evaluation-boundary"),
 }
 DEPLOY_POLICY = "WeeklyThingLibrarianDeployScoped"
 PUBLISHING_BUS = f"arn:aws:events:us-east-1:{ACCOUNT}:event-bus/thingelstad-publishing"
