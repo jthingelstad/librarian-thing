@@ -267,27 +267,15 @@ Resources:
                 Action: s3:DeleteObject
                 Resource:
                   - !Sub arn:aws:s3:::${CorpusBucket}/artifacts/dispatches/*
-              # The Claude entries are unused since the 2026-10 move to the
-              # Anthropic API; they stay until it has settled, so a revert
-              # needs no IAM change. Cohere embed and rerank still use theirs.
+              # Cohere embed and rerank only. Claude runs on the Anthropic
+              # API since 2026-10. The Bedrock Claude and Nova grants kept
+              # for a revert were removed on 2026-12-24 (Jamie's line): the
+              # role last called a Bedrock Claude model on 2026-10-06. A
+              # revert restores them here, and in runtime-boundary.json, in
+              # the same commit as the code.
               - Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                  - bedrock:InvokeModelWithResponseStream
+                Action: bedrock:InvokeModel
                 Resource:
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-4-6
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-opus-4-6-v1
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-pro-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-sonnet-4-6
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-opus-4-6-v1
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-opus-4-6-v1
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
-                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-opus-4-6-v1
                   - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/cohere.embed-english-v3
                   # Embed v4 through its us. cross-region profile, which routes
                   # to these three regions (2026-11-01).
