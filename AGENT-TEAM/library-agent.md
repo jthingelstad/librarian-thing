@@ -54,8 +54,9 @@ ingest-change follow-ups are explicit starts.
    `make blog-round ARGS="--write tmp/blog-round/<day>.json"`.
 6. **Fill alt.** The same proposals carry up to 20 alt drafts. Read each
    against its photo (`view_photo`) and fix or drop a wrong one before the write.
-7. **Featured.** The report lists the titled posts that went up a week ago,
-   with their evidence. Note candidates daily; decide on Sundays, by the
+7. **Featured.** The report lists the titled posts that went up 7 to 13 days
+   ago, with their evidence, so a weekly decision sees each post once. Decide
+   once a week, on the day otto-ops' morning run gives it (Thursday), by the
    plan's "Featured". The first list goes to Jamie before anything is written.
    A decided post goes in the proposals file's `featured_go` list (`source_id`
    and `url`), which `--write` applies; the round never fills that list itself.
