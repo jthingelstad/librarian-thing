@@ -74,6 +74,9 @@ ALT_KEPT_CATEGORIES_SINCE = "2026-11-03T13:15:00Z"
 EMPTIED_BY_WRITE_BACK = frozenset({"blog-6047516", "blog-6047517", "blog-6066754", "blog-6068597"})
 WRITE_BACK_KEPT_CATEGORIES_SINCE = "2026-12-01T12:52:00Z"
 FEATURED_AFTER_DAYS = 7
+# Featured is decided once a week, so the list spans the week that has come of
+# age since the last decision: every titled post is on exactly one of them.
+FEATURED_WINDOW_DAYS = 7
 
 
 @dataclass
@@ -454,11 +457,13 @@ class Round:
     # Featured.
 
     def featured_candidates(self) -> list[dict[str, Any]]:
-        """Titled posts that went up a week ago (US Central), with the
-        evidence the agent weighs. Notes only; Featured waits for Jamie's
+        """Titled posts that went up one to two weeks ago (US Central; 7 to 13
+        days, so a weekly decision sees each once), with the evidence the
+        agent weighs. Notes only; Featured waits for Jamie's
         first list."""
-        day = (self.today - timedelta(days=FEATURED_AFTER_DAYS)).isoformat()
-        since = (self.today - timedelta(days=FEATURED_AFTER_DAYS + 2)).isoformat()
+        last = self.today - timedelta(days=FEATURED_AFTER_DAYS)
+        first = last - timedelta(days=FEATURED_WINDOW_DAYS - 1)
+        since = (first - timedelta(days=1)).isoformat()
         out = []
         for row in self.conn.execute(
             "SELECT s.id, s.url, s.title, s.published, s.categories, l.kind, l.substance, "
@@ -466,7 +471,8 @@ class Round:
             "WHERE s.kind = 'post' AND coalesce(s.title, '') != '' AND s.published >= ?",
             (since,),
         ):
-            if central_day(row["published"]) != day or row["kind"] in NOT_FEATURED:
+            day = central_day(row["published"])
+            if not first.isoformat() <= day <= last.isoformat() or row["kind"] in NOT_FEATURED:
                 continue
             if row["id"] in guards.SHARED_ADDRESS:
                 continue
@@ -923,7 +929,7 @@ def report(day: str, result: dict[str, Any]) -> str:
             f"{f['kudos']} kudos{', already Featured' if f['featured'] else ''}. {f['gist'] or ''}"
         )
     if not result["featured"]:
-        lines.append("No titled post went up a week ago.")
+        lines.append("No titled post went up 7 to 13 days ago.")
     lines += ["", "## Cost", ""]
     for model, usd in sorted(result["cost"].items()):
         lines.append(f"- {model}: ${usd:.4f}")

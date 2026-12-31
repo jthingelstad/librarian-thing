@@ -12,7 +12,7 @@ The answer is structured (``output_config.format``) against enums of the
 catalog's own names, so a pick is always a category that exists. A trip
 with no category yet comes back as ``new_trip``, and a category the archive
 seems to lack as ``missing``: both are for the agent to judge, never filed
-by the round. Weekly Thing (WT Builder's), Featured (decided on Sundays) and
+by the round. Weekly Thing (WT Builder's), Featured (decided weekly) and
 the retired names are not offered at all.
 
 Server-side fallback is on (``fallbacks="default"``): when Opus 5.6 is

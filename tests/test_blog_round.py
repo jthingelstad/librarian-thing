@@ -9,7 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -471,6 +471,32 @@ class DryRoundTests(Library):
         [candidate] = result["featured"]
         self.assertEqual(candidate["source_id"], "blog-100")
         self.assertEqual((candidate["substance"], candidate["evergreen"]), ("4", True))
+
+    def test_weekly_featured_lists_cover_every_day_once(self):
+        days = [date(2026, 10, 1) + timedelta(days=n) for n in range(21)]
+        for n, day in enumerate(days):
+            self.conn.execute(
+                "INSERT INTO sources (id, kind, path, title, published, sha256, pulled_at) "
+                "VALUES (?, 'post', '', 'A titled post', ?, '', '')",
+                # 9 p.m. Central is the next day in UTC.
+                (f"blog-9{n:02d}", f"{day + timedelta(days=1)}T02:00:00+00:00"),
+            )
+
+        def listed(today):
+            work = blog_round.Round(
+                self.conn,
+                micropub=self.micropub,
+                labeller=self.labeller,
+                alt_writer=self.alt_writer,
+                today=today,
+            )
+            return [
+                c["source_id"] for c in work.featured_candidates() if c["source_id"] >= "blog-900"
+            ]
+
+        first, second = listed(date(2026, 10, 15)), listed(date(2026, 10, 22))
+        self.assertEqual(sorted(first), [f"blog-9{n:02d}" for n in range(1, 8)])
+        self.assertEqual(sorted(second), [f"blog-9{n:02d}" for n in range(8, 15)])
 
     def test_apply_records_what_the_round_made(self):
         work, result = self.round()
