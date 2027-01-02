@@ -613,7 +613,8 @@ test('magic link email text includes expiration and fallback URL', () => {
   const text = magicLinkEmailText({ magicLink: 'https://thingy.example/login?token=abc', expiresMinutes: 15 });
   assert.match(text, /Thingy is ready/);
   assert.match(text, /https:\/\/thingy\.example\/login\?token=abc/);
-  assert.match(text, /expires in 15 minutes/);
+  assert.match(text, /The link works for 15 minutes, and only once/);
+  assert.doesNotMatch(text, /code/);
 });
 
 test('magic link email copy reflects reader context', () => {
@@ -623,7 +624,7 @@ test('magic link email copy reflects reader context', () => {
     context: { preferred_name: 'Jamie', returning: true, turn_count: 4, subscriber_status: 'premium' }
   });
   assert.match(text, /Hi Jamie/);
-  assert.match(text, /archive thread is waiting/);
+  assert.doesNotMatch(text, /sidekick/);
   assert.match(text, /Supporting Member/);
 
   const html = magicLinkEmailHtml({
@@ -646,7 +647,10 @@ test('sign-in code leads the subject and body so Apple Mail detects it', () => {
     code: '123456'
   });
   assert.ok(text.startsWith('Your Thingy sign-in code is 123456'));
-  assert.match(text, /The code and link expire in 15 minutes/);
+  const shared = /The code and the link work for 15 minutes\. Once you use one, the other stops working too\./;
+  assert.match(text, /Enter the code on the sign-in page, or open the link/);
+  assert.match(text, shared);
+  assert.match(text, /If you didn't ask for this, you can ignore it/);
 
   const html = magicLinkEmailHtml({
     magicLink: 'https://thingy.example/login?token=abc',
@@ -657,6 +661,8 @@ test('sign-in code leads the subject and body so Apple Mail detects it', () => {
   // The "code is" phrasing and the digits must share one text run — a block
   // boundary between them defeats Mail's verification-code detector.
   assert.match(html, /Your Thingy sign-in code is <span[^>]*>123456<\/span>/);
+  assert.match(html, shared);
+  assert.match(html, /If you didn't ask for this, you can ignore it/);
 
   const calls = buildMagicLinkJmapCalls({
     context: {

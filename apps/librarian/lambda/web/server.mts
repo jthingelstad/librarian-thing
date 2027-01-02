@@ -130,7 +130,7 @@ export function makeServer(dispatch: { auth: Auth } | { archive: Archive }, time
   app.onError((_error, c) => {
     console.error({ event: 'http_error', build: process.env.LIBRARIAN_SOURCE_REVISION });
     c.header('cache-control', 'no-store');
-    return c.json({ error: 'The Librarian is temporarily unavailable. Try again shortly.' }, 503);
+    return c.json({ error: 'Something went wrong on our end. Try again in a minute.' }, 503);
   });
   return app;
 }

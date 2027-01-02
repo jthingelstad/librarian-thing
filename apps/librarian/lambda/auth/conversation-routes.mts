@@ -146,7 +146,11 @@ async function conversationAuth(event: LibrarianHttpEvent, body: RequestBody) {
 }
 
 function conversationTableUnavailable(event: LibrarianHttpEvent) {
-  return jsonResponse(500, { error: 'Thingy conversation history is unavailable right now.' }, event);
+  return jsonResponse(
+    500,
+    { error: "Thingy can't get to your conversations right now. Try again in a minute." },
+    event
+  );
 }
 
 export async function handleUserConversations(
@@ -158,7 +162,7 @@ export async function handleUserConversations(
   if (!payload) {
     return jsonResponse(
       401,
-      { error: 'That needs a signed-in reader - sign in free at thingy.thingelstad.com.' },
+      { error: "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com." },
       event
     );
   }
@@ -166,7 +170,7 @@ export async function handleUserConversations(
   if (!subscriberHash)
     return jsonResponse(
       401,
-      { error: 'That needs a signed-in reader - sign in free at thingy.thingelstad.com.' },
+      { error: "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com." },
       event
     );
   const entitlements = entitlementsForSessionPayload(payload);
@@ -270,7 +274,7 @@ export async function handleUserConversations(
     if (action === 'create') {
       const mode = normalizeConversationMode(body.mode);
       if (!canUseConversationMode(mode, entitlements)) {
-        return jsonResponse(403, { error: 'That Thingy mode is not available for this account.' }, event);
+        return jsonResponse(403, { error: "Your account can't use that mode." }, event);
       }
       const conversationId = crypto.randomUUID();
       const conversation = await createUserConversation({
@@ -305,7 +309,7 @@ export async function handleUserConversations(
       const metadata = await getUserConversationMetadata({ dynamodb, tableName, subscriberHash, conversationId });
       if (!metadata) return jsonResponse(404, { error: 'Conversation not found.' }, event);
       if (!(await checkRateLimit(`sharecreate#${subscriberHash}`, SHARE_CREATE_HOURLY_LIMIT))) {
-        return jsonResponse(429, { error: 'Too many share links created; try again in an hour.' }, event);
+        return jsonResponse(429, { error: "That's a lot of share links. Try again in an hour." }, event);
       }
       // Re-sharing keeps the URL and advances the cutoff; the plaintext
       // token lives only on the owner's conversation row for that reason.
@@ -488,7 +492,7 @@ export async function handleUserConversations(
       action,
       error_type: error instanceof Error ? error.constructor.name : 'Error'
     });
-    return jsonResponse(502, { error: 'Thingy could not update conversations right now.' }, event);
+    return jsonResponse(502, { error: "Thingy couldn't save that change. Try again in a minute." }, event);
   }
 
   return jsonResponse(400, { error: 'Unsupported conversation action.' }, event);
@@ -512,7 +516,7 @@ export async function handleSharedConversationView(
   const validToken = validShareToken(token);
   if (!validToken) return shareNotFound(event);
   if (!(await checkRateLimit(`shareview#${clientSourceIp(event)}`, SHARE_VIEW_HOURLY_LIMIT))) {
-    return jsonResponse(429, { error: 'Too many requests; try again shortly.' }, event);
+    return jsonResponse(429, { error: 'Too many tries. Try again at the top of the hour.' }, event);
   }
   try {
     const share = await getShare(validToken);
@@ -596,6 +600,6 @@ export async function handleSharedConversationView(
     logEvent('error', 'share_link_view_failed', {
       error_type: error instanceof Error ? error.constructor.name : 'Error'
     });
-    return jsonResponse(502, { error: 'Thingy could not load this shared conversation right now.' }, event);
+    return jsonResponse(502, { error: "Thingy couldn't open this conversation. Try again in a minute." }, event);
   }
 }
