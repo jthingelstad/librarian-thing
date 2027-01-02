@@ -88,7 +88,7 @@ import {
 import { recordMcpToolCall } from '../shared/mcp-audit-store.mjs';
 import { fetchPhotos, imageMediaType } from '../shared/photo-view.mjs';
 import { forwardingShape, methodAndPath, normalizeHeaders, parseBody } from '../shared/http.mjs';
-import { agentSystemPrompt, agentUserPrompt, toolTitle } from '../shared/prompts.mjs';
+import { agentSystemPrompt, agentUserPrompt } from '../shared/prompts.mjs';
 import { verifyToken } from '../shared/session.mjs';
 import { guestIdentity } from '../shared/signin-limits.mjs';
 import { guestOriginOk, resolveSessionToken } from '../shared/web-session.mjs';
@@ -117,6 +117,8 @@ const DEFAULT_MAX_TOOL_TURNS = 7;
 const DEFAULT_CHAT_SLOW_NOTICE_MS = 75000;
 const DEFAULT_CHAT_DEADLINE_MS = 180000;
 const RATE_LIMIT_MAX = 20;
+
+const maxQuestionChars = () => Number(process.env.MAX_QUESTION_CHARS || '1200');
 
 type JsonRecord = Record<string, unknown>;
 type Claims = Record<string, unknown>;
@@ -179,7 +181,7 @@ function privacyGuardAnswer(question: unknown) {
     /\bjamie'?s\s+(home|house|residence)\s+(address|location)\b/
   ];
   if (!blockedPatterns.some((pattern) => pattern.test(text))) return '';
-  return "I can't help find Jamie's private home address or phone number - that stays off the shelves, even when the archive brushes past it. For contact, use the public links Jamie publishes on thingelstad.com or reply to the newsletter.";
+  return "I don't help find Jamie's home address or phone number. That stays off the shelves. To reach him, use the links on thingelstad.com or reply to the newsletter.";
 }
 
 function privacyPreflight(question: unknown) {
@@ -251,14 +253,17 @@ async function recordFeedback({
     .slice(0, 1000);
   if (!tableName) return { statusCode: 500, payload: { error: 'Thingy feedback is unavailable right now.' } };
   if (!validRequestId || !validReaction) {
-    return { statusCode: 400, payload: { error: 'Feedback requires a valid request_id and reaction.' } };
+    return { statusCode: 400, payload: { error: "Thingy couldn't save that. Reload the page and try again." } };
   }
 
   // Rate-limited like every other authenticated surface: a feedback miss
   // pages a filtered Query over the caller's whole turn partition, so
   // unmetered random request_ids were free RCU amplification (audit F3).
   if (!(await checkRateLimit(`feedback#${subscriberHash}`))) {
-    return { statusCode: 429, payload: { error: 'Feedback is moving too fast; give it a moment.' } };
+    return {
+      statusCode: 429,
+      payload: { error: "That's a lot of feedback in one hour. Try again at the top of the hour." }
+    };
   }
   const feedbackAt = new Date().toISOString();
   try {
@@ -275,7 +280,7 @@ async function recordFeedback({
     if (!result.found) {
       return {
         statusCode: 404,
-        payload: { error: 'Conversation not found for feedback.', request_id: validRequestId }
+        payload: { error: "Thingy couldn't find that conversation.", request_id: validRequestId }
       };
     }
     logEvent('info', 'feedback_recorded', {
@@ -292,7 +297,7 @@ async function recordFeedback({
     logEvent('warning', 'feedback_record_failed', { request_id: validRequestId, error_type: errorName(error) });
     return {
       statusCode: 500,
-      payload: { error: 'Thingy could not save feedback right now.', request_id: validRequestId }
+      payload: { error: "Thingy couldn't save your feedback. Try again in a minute.", request_id: validRequestId }
     };
   }
 }
@@ -319,7 +324,7 @@ async function resolveRequestedConversationMode({
     : null;
   const mode = existing?.mode || normalizeConversationMode(body.mode);
   if (!canUseConversationMode(mode, entitlements)) {
-    return { ok: false, mode, entitlements, error: 'That Thingy mode is not available for this account.' };
+    return { ok: false, mode, entitlements, error: "Your account can't use that mode." };
   }
   return { ok: true, mode, entitlements, conversation: existing };
 }
@@ -354,25 +359,25 @@ function toolActivityCommentary(name: string, input: unknown = {}) {
   const query = quotedToolValue(value.query || value.phrase || value.topic || value.theme || value.domain);
   switch (name) {
     case 'search_faq':
-      return query ? `Checking the FAQ for ${query}.` : 'Checking the public FAQ first.';
+      return query ? `Checking the FAQ for ${query}.` : 'Checking the FAQ first.';
     case 'search_archive':
-      return query ? `Searching archive text for ${query}.` : 'Searching the active archive sources.';
+      return query ? `Searching the archive for ${query}.` : 'Searching the archive.';
     case 'quote_search':
       return query ? `Looking for the exact phrase ${query}.` : 'Looking for exact wording in the archive.';
     case 'get_source':
-      return value.id ? 'Opening a promising source for fuller context.' : 'Opening it up for a closer look.';
+      return 'Opening one to read more of it.';
     case 'find_links':
-      return query ? `Tracing link metadata around ${query}.` : 'Tracing link and domain metadata.';
+      return query ? `Looking through Jamie's links for ${query}.` : "Looking through Jamie's links.";
     case 'corpus_stats':
       return 'Counting up the archive.';
     case 'latest_content':
-      return 'Checking the freshest indexed sources.';
+      return "Checking what's new.";
     case 'list_content':
       return 'Pulling the exact list.';
     case 'list_topics':
-      return 'Browsing the topic catalogue.';
+      return 'Looking over the list of topics.';
     case 'archive_lens':
-      return query ? `Mapping ${query} across time and source types.` : 'Mapping the theme across the archive.';
+      return query ? `Following ${query} through the years.` : 'Following the topic through the years.';
     case 'compare_eras':
       return query ? `Setting two eras of ${query} side by side.` : 'Setting two eras side by side.';
     case 'on_this_day':
@@ -380,9 +385,9 @@ function toolActivityCommentary(name: string, input: unknown = {}) {
     case 'source_neighborhood':
       return 'Looking at what connects to this.';
     case 'archive_gems':
-      return query ? `Looking for a surprising archive gem around ${query}.` : 'Looking for a surprising archive gem.';
+      return query ? `Looking for something surprising about ${query}.` : 'Looking for something surprising.';
     case 'find_evidence':
-      return 'Checking the draft against archive evidence.';
+      return 'Checking the answer against what Jamie wrote.';
     case 'media_search':
       return query ? `Looking through the photos for ${query}.` : 'Looking through the archive photos.';
     case 'view_photo':
@@ -680,7 +685,7 @@ async function streamAgentAnswer(
         await writeSse(responseStream, 'status', {
           kind: 'tool',
           tool_name: toolName,
-          message: `Checking ${toolTitle(toolName)}...`,
+          message: toolNote,
           commentary: visibleNote
         });
       }
@@ -737,7 +742,7 @@ async function streamAgentAnswer(
           await writeSse(responseStream, 'status', {
             kind: 'tool',
             tool_name: toolName,
-            message: `${toolTitle(toolName)} didn't answer - trying another door.`
+            message: "That didn't answer. Trying another door."
           });
         }
       }
@@ -766,11 +771,11 @@ async function streamAgentAnswer(
     if (stopReason === 'tool_use') {
       stopReason = 'tool_use_exhausted';
       answer = [
-        'I found real material for this, but I ran out of room to turn it into a solid answer.',
-        'Ask again with a narrower angle - or point me at one source or time period and I will start there.'
+        'I found things on this, but I ran out of room before I could answer.',
+        'Ask about something narrower, or give me one source or a few years to start with.'
       ].join(' ');
     } else {
-      answer = "I couldn't get to a reliable answer on that one - the archive tools didn't give me enough to stand on.";
+      answer = "I couldn't find enough in the archive to answer that one.";
     }
   }
   const sanitizedAnswer = sanitizeAnswerProse(answer);
@@ -1162,7 +1167,7 @@ async function handleGuestWelcome({
     await rejectStream(
       401,
       'session_invalid',
-      'That needs a signed-in reader - sign in free at thingy.thingelstad.com.'
+      "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com."
     );
     return;
   }
@@ -1194,7 +1199,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(
       401,
       'session_invalid',
-      'That needs a signed-in reader - sign in free at thingy.thingelstad.com.'
+      "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com."
     );
     return;
   }
@@ -1217,8 +1222,12 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(400, 'empty_question', 'Ask me something first.');
     return;
   }
-  if (question.length > Number(process.env.MAX_QUESTION_CHARS || '1200')) {
-    await rejectStream(400, 'question_too_long', "That's a long one - trim it down a bit.");
+  if (question.length > maxQuestionChars()) {
+    await rejectStream(
+      400,
+      'question_too_long',
+      `That's a long one. Keep it under ${maxQuestionChars().toLocaleString('en-US')} characters.`
+    );
     return;
   }
   const guestId = guestIdentity(event);
@@ -1230,7 +1239,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(
       429,
       'guest_rate_limited',
-      'Guest questions are moving too fast. Try again in a bit, or sign in.',
+      "That's a lot of guest questions in one hour. Try again at the top of the hour, or sign in.",
       {},
       { guest_hash: guestId, ...forwardingShape(event) }
     );
@@ -1246,7 +1255,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(
       429,
       'guest_daily_quota',
-      "You've used today's guest questions. Sign in - free for Weekly Thing readers - to keep going.",
+      "You've used today's guest questions. Sign in to keep going. It's free for Weekly Thing readers.",
       { guest_remaining: 0 },
       { guest_hash: guestId }
     );
@@ -1258,7 +1267,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     await rejectStream(
       429,
       'guest_global_quota_exhausted',
-      'Guest questions are done for today. Sign in - free for Weekly Thing readers - to keep asking.',
+      "Guest questions are used up for today. Sign in to keep asking. It's free for Weekly Thing readers.",
       { guest_remaining: 0 },
       { guest_hash: guestId }
     );
@@ -1329,7 +1338,7 @@ async function handleGuestChat({ event, body, stream, requestId, start, rejectSt
     });
     return;
   }
-  await writeSse(stream, 'status', { message: 'Investigating the archive...' });
+  await writeSse(stream, 'status', { message: 'Looking through the archive...' });
   let deadlineExceeded = false;
   const deadlineMs = chatDeadlineMs();
   const deadlineTimer = setTimeout(async () => {
@@ -1418,7 +1427,7 @@ export async function handleStreamRequest(
   } catch {
     // Logged by the loader; nothing here may run without its keys.
     const stream = jsonResponseStream(responseStream, 503);
-    stream.write(JSON.stringify({ error: 'The Librarian is temporarily unavailable. Try again shortly.' }));
+    stream.write(JSON.stringify({ error: "Thingy isn't answering right now. Try again in a minute." }));
     stream.end();
     return;
   }
@@ -1426,7 +1435,7 @@ export async function handleStreamRequest(
     const stream = jsonResponseStream(responseStream, 409);
     stream.write(
       JSON.stringify({
-        error: 'This Thingy client uses an unsupported Librarian contract version.',
+        error: 'This page is out of date. Reload it and try again.',
         contract_version: LIBRARIAN_CONTRACT_VERSION,
         request_id: requestId
       })
@@ -1496,7 +1505,7 @@ export async function handleStreamRequest(
         : {
             statusCode: 401,
             payload: {
-              error: 'That needs a signed-in reader - sign in free at thingy.thingelstad.com.',
+              error: "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com.",
               request_id: requestId
             }
           };
@@ -1675,7 +1684,7 @@ export async function handleStreamRequest(
       logEvent('error', 'request_failed', errorFields(error, { ...summary, route: 'web_tools' }));
       try {
         const s500 = jsonResponseStream(responseStream, 500);
-        s500.write(JSON.stringify({ error: "Thingy isn't answering right now - try again in a minute." }));
+        s500.write(JSON.stringify({ error: "Thingy isn't answering right now. Try again in a minute." }));
         s500.end();
       } catch {
         try {
@@ -1747,7 +1756,7 @@ export async function handleStreamRequest(
       await rejectStream(
         401,
         'session_invalid',
-        'That needs a signed-in reader - sign in free at thingy.thingelstad.com.'
+        "You need to sign in for that. It's free for Weekly Thing readers, at thingy.thingelstad.com."
       );
       return;
     }
@@ -1770,7 +1779,7 @@ export async function handleStreamRequest(
         await rejectStream(
           429,
           'rate_limited',
-          "That's a lot of questions in one hour - give Thingy a few minutes to catch up."
+          "That's a lot of questions in one hour. Thingy can take more at the top of the hour."
         );
         return;
       }
@@ -1784,7 +1793,7 @@ export async function handleStreamRequest(
       let welcomeSet = await readReaderWelcomeSet(subscriberHash);
       let welcomeSource = 'stored';
       if (!welcomeSetFresh(welcomeSet)) {
-        await writeSse(stream, 'status', { message: 'Thingy is getting oriented...' });
+        await writeSse(stream, 'status', { message: 'Thingy is getting started...' });
         welcomeSource = 'inline';
         try {
           welcomeSet = await refreshReaderWelcomeSet({ subscriberHash, force: true });
@@ -1879,15 +1888,19 @@ export async function handleStreamRequest(
       await rejectStream(400, 'empty_question', 'Ask me something first.');
       return;
     }
-    if (question.length > Number(process.env.MAX_QUESTION_CHARS || '1200')) {
-      await rejectStream(400, 'question_too_long', "That's a long one - trim it down a bit.");
+    if (question.length > maxQuestionChars()) {
+      await rejectStream(
+        400,
+        'question_too_long',
+        `That's a long one. Keep it under ${maxQuestionChars().toLocaleString('en-US')} characters.`
+      );
       return;
     }
     if (!(await checkRateLimit(String(payload.sub)))) {
       await rejectStream(
         429,
         'rate_limited',
-        "That's a lot of questions in one hour - give Thingy a few minutes to catch up."
+        "That's a lot of questions in one hour. Thingy can take more at the top of the hour."
       );
       return;
     }
@@ -1900,7 +1913,7 @@ export async function handleStreamRequest(
         await rejectStream(
           429,
           'daily_quota_exceeded',
-          "You've reached today's conversation limit. It resets at midnight UTC - see you tomorrow!"
+          "You've reached today's question limit. It starts over at midnight UTC, which is 6 p.m. Central (7 p.m. in summer)."
         );
         return;
       }
@@ -1996,7 +2009,7 @@ export async function handleStreamRequest(
       return;
     }
 
-    await writeSse(stream, 'status', { message: 'Investigating the archive...' });
+    await writeSse(stream, 'status', { message: 'Looking through the archive...' });
     let deadlineExceeded = false;
     const deadlineMs = chatDeadlineMs();
     const slowNoticeMs = Math.min(chatSlowNoticeMs(), Math.max(1000, deadlineMs - 1000));
@@ -2004,7 +2017,7 @@ export async function handleStreamRequest(
       if (deadlineExceeded) return;
       try {
         await writeSse(stream, 'status', {
-          message: 'Still digging - this one goes deep...'
+          message: 'Still digging. This one goes deep...'
         });
       } catch {}
       logEvent('info', 'chat_slow_notice_sent', {

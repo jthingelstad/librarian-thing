@@ -234,20 +234,30 @@ function emailGreeting(context: ReaderEmailContext = {}) {
   return 'Thingy is ready.';
 }
 
-function emailIntro(context: ReaderEmailContext = {}) {
-  if (context.returning && Number(context.turn_count || 0) > 0) {
-    return 'Your archive thread is waiting. Use this private link to step back into Thingy.';
-  }
-  return "Use this private link to meet Thingy, Jamie Thingelstad's sidekick.";
+function emailIntro(context: ReaderEmailContext = {}, code = '') {
+  const how = code
+    ? 'Enter the code on the sign-in page, or open the link. Either one works.'
+    : 'Open the link to sign in.';
+  if (context.returning && Number(context.turn_count || 0) > 0) return how;
+  return `Thingy is Jamie Thingelstad's sidekick. ${how}`;
 }
 
+// The code and the link share one record (auth/handler.mts), so using either
+// one uses up both.
+function emailExpiry(expiresMinutes: number, code = '') {
+  return code
+    ? `The code and the link work for ${expiresMinutes} minutes. Once you use one, the other stops working too.`
+    : `The link works for ${expiresMinutes} minutes, and only once.`;
+}
+
+const NOT_ASKED_FOR = "If you didn't ask for this, you can ignore it.";
+
 function emailMemberLine(context: ReaderEmailContext = {}) {
-  return context.subscriber_status === 'premium'
-    ? 'Thanks for being a Weekly Thing Supporting Member.'
-    : 'Thingy will meet you in your browser.';
+  return context.subscriber_status === 'premium' ? 'Thanks for being a Weekly Thing Supporting Member.' : '';
 }
 
 export function magicLinkEmailText({ magicLink, expiresMinutes, context = {}, code = '' }: MagicLinkEmailInput) {
+  const memberLine = emailMemberLine(context);
   return [
     // Apple Mail's verification-code detector keys on "code is NNNNNN"
     // phrasing near the top of the message; keep this the first line, above
@@ -255,16 +265,14 @@ export function magicLinkEmailText({ magicLink, expiresMinutes, context = {}, co
     ...(code ? [`Your Thingy sign-in code is ${code}`, ''] : []),
     emailGreeting(context),
     '',
-    emailIntro(context),
+    emailIntro(context, code),
     '',
     magicLink,
     '',
-    code
-      ? `The code and link expire in ${expiresMinutes} minutes and either one can only be used once. The link opens Thingy in your browser.`
-      : `This link expires in ${expiresMinutes} minutes and can only be used once. It opens Thingy in your browser.`,
-    emailMemberLine(context),
+    emailExpiry(expiresMinutes, code),
+    ...(memberLine ? [memberLine] : []),
     '',
-    'If you did not request this, you can ignore this email.'
+    NOT_ASKED_FOR
   ].join('\n');
 }
 
@@ -285,9 +293,9 @@ export function magicLinkEmailHtml({
 }: MagicLinkEmailInput) {
   const safeLink = escapeHtml(magicLink);
   const safeImageUrl = escapeHtml(imageUrl);
-  const safeMinutes = escapeHtml(String(expiresMinutes));
+  const expiry = escapeHtml(emailExpiry(expiresMinutes, code));
   const greeting = escapeHtml(emailGreeting(context));
-  const intro = escapeHtml(emailIntro(context));
+  const intro = escapeHtml(emailIntro(context, code));
   const memberLine = escapeHtml(emailMemberLine(context));
   const trackingPixel = tinylyticsPixelHtml('/email/thingy/login');
   return `<!doctype html>
@@ -325,12 +333,12 @@ export function magicLinkEmailHtml({
             </tr>
             <tr>
               <td style="padding:4px 34px 30px;text-align:center;">
-                <p style="font-size:13px;line-height:1.5;margin:0;color:#70827b;">This link expires in ${safeMinutes} minutes and can only be used once.<br>${memberLine}</p>
+                <p style="font-size:13px;line-height:1.5;margin:0;color:#70827b;">${expiry}${memberLine ? `<br>${memberLine}` : ''}<br>${escapeHtml(NOT_ASKED_FOR)}</p>
               </td>
             </tr>
             <tr>
               <td style="background:#eef4f0;padding:18px 24px;text-align:center;">
-                <p style="font-size:12px;line-height:1.5;margin:0;color:#66766f;">If the button does not work, paste this link into your browser:<br><a href="${safeLink}" style="color:#315f54;word-break:break-all;">${safeLink}</a></p>
+                <p style="font-size:12px;line-height:1.5;margin:0;color:#66766f;">If the button doesn't work, paste this link into your browser:<br><a href="${safeLink}" style="color:#315f54;word-break:break-all;">${safeLink}</a></p>
               </td>
             </tr>
           </table>

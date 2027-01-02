@@ -434,7 +434,11 @@ async function refreshSession(event: LibrarianHttpEvent, body: JsonRecord, start
           subscriber_status: status
         });
         if (asSession) return withClearedSessionCookie(jsonResponse(200, { authenticated: false }, event));
-        return jsonResponse(401, { error: 'Your Weekly Thing subscription needs a fresh sign-in.' }, event);
+        return jsonResponse(
+          401,
+          { error: "We couldn't find an active Weekly Thing subscription for you. Sign in again." },
+          event
+        );
       }
     } catch (error) {
       // Keep the session alive on Buttondown hiccups; entitlements just
@@ -530,11 +534,11 @@ async function updateProfile(event: LibrarianHttpEvent, body: JsonRecord, start:
     .replace(/\s+/g, ' ')
     .slice(0, 80);
   if (!/^[a-z][a-z .'’-]{0,78}$/i.test(preferredName)) {
-    return jsonResponse(400, { error: 'Enter a name Thingy should use.' }, event);
+    return jsonResponse(400, { error: 'What should Thingy call you?' }, event);
   }
   const blocked = new Set(['hello', 'hi', 'hey', 'there', 'thingy', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay']);
   if (preferredName.split(/\s+/).some((word) => blocked.has(word.toLowerCase()))) {
-    return jsonResponse(400, { error: 'Enter a name Thingy should use.' }, event);
+    return jsonResponse(400, { error: 'What should Thingy call you?' }, event);
   }
   const write = await recordUserPreferredName(payload.sub, preferredName);
   if (!write?.ok) {
@@ -543,7 +547,7 @@ async function updateProfile(event: LibrarianHttpEvent, body: JsonRecord, start:
       error: write?.error || 'unknown',
       duration_ms: Math.round(performance.now() - start)
     });
-    return jsonResponse(500, { error: 'Thingy could not save that name right now. Please try again.' }, event);
+    return jsonResponse(500, { error: "Thingy couldn't save that name. Try again in a minute." }, event);
   }
   const memory = write.memory || (await getUserMemory(payload.sub));
   const entitlements = entitlementsForSessionPayload(payload);
@@ -664,7 +668,11 @@ async function handleMemory(event: LibrarianHttpEvent, body: JsonRecord, start: 
   if (action === 'delete_profile') {
     const result = await deleteThingyProfile(payload.sub);
     if (!result.ok)
-      return jsonResponse(500, { error: result.error || 'Thingy could not delete this profile right now.' }, event);
+      return jsonResponse(
+        500,
+        { error: result.error || "Thingy couldn't delete your profile. Try again in a minute." },
+        event
+      );
     logEvent('info', 'thingy_profile_delete_requested', {
       subscriber_hash: payload.sub,
       duration_ms: Math.round(performance.now() - start)
@@ -675,7 +683,7 @@ async function handleMemory(event: LibrarianHttpEvent, body: JsonRecord, start: 
 }
 
 function signinMailLimited(event: LibrarianHttpEvent) {
-  return jsonResponse(429, { error: 'Too many sign-in emails for now. Please try again in an hour.' }, event);
+  return jsonResponse(429, { error: "That's too many sign-in emails for now. Try again in an hour." }, event);
 }
 
 async function sendLoginMagicLink({
@@ -715,23 +723,32 @@ async function magicRedeemResponse(result: MagicRedeemResult, event: LibrarianHt
     return authSuccessResponse(result.email, result.subscriber, 'thingy', event, start);
   }
   if (result.status === 'subscriber_unavailable') {
-    return jsonResponse(502, { error: 'Could not validate subscriber status right now.' }, event);
+    return jsonResponse(502, { error: "We couldn't check your subscription right now. Try again in a minute." }, event);
   }
   if (result.status === 'not_active') {
-    return jsonResponse(403, { status: result.subscriberStatus, error: 'That subscription is not active.' }, event);
+    return jsonResponse(
+      403,
+      { status: result.subscriberStatus, error: "That address isn't subscribed to the Weekly Thing right now." },
+      event
+    );
   }
-  return jsonResponse(400, { status: 'magic_link_invalid', error: 'That sign-in link is invalid or expired.' }, event);
+  return jsonResponse(
+    400,
+    { status: 'magic_link_invalid', error: "That link didn't sign you in. Ask for a new one." },
+    event
+  );
 }
 
 async function completeMagicLink(event: LibrarianHttpEvent, body: JsonRecord, start: number) {
   const tableName = process.env.TABLE_NAME;
-  if (!tableName) return jsonResponse(500, { error: 'Thingy sign-in is unavailable right now.' }, event);
+  if (!tableName)
+    return jsonResponse(500, { error: "Thingy can't sign anyone in right now. Try again in a minute." }, event);
   const token = validMagicToken(body.login_token || body.magic_token || body.token);
   if (!token) {
     logEvent('info', 'auth_magic_link_invalid_token');
     return jsonResponse(
       400,
-      { status: 'magic_link_invalid', error: 'That sign-in link is invalid or expired.' },
+      { status: 'magic_link_invalid', error: "That link didn't sign you in. Ask for a new one." },
       event
     );
   }
@@ -740,14 +757,15 @@ async function completeMagicLink(event: LibrarianHttpEvent, body: JsonRecord, st
 
 async function verifyMagicCode(event: LibrarianHttpEvent, body: JsonRecord, start: number) {
   const tableName = process.env.TABLE_NAME;
-  if (!tableName) return jsonResponse(500, { error: 'Thingy sign-in is unavailable right now.' }, event);
+  if (!tableName)
+    return jsonResponse(500, { error: "Thingy can't sign anyone in right now. Try again in a minute." }, event);
   const email = normalizeEmail(body.email);
   const code = validMagicCode(body.code);
   const rejected = jsonResponse(
     400,
     {
       status: 'code_invalid',
-      error: 'That code is not right or has expired. Check the newest email or request a fresh one.'
+      error: "That code isn't right, or it's expired. Check the newest email, or ask for a new one."
     },
     event
   );
@@ -822,7 +840,7 @@ async function authHandler(event: LibrarianHttpEvent) {
   const authLimit = Number(process.env.AUTH_RATE_LIMIT_MAX || AUTH_RATE_LIMIT_MAX);
   if (!signingIn && !(await checkRateLimit(`auth#${clientIdentityHash(event)}`, authLimit))) {
     logEvent('warning', 'auth_rate_limited', { email_hash: hashedEmail });
-    return jsonResponse(429, { error: 'Too many access attempts. Please try again later.' }, event);
+    return jsonResponse(429, { error: 'Too many tries. Try again in an hour.' }, event);
   }
   if (
     ![
@@ -887,7 +905,7 @@ async function authHandler(event: LibrarianHttpEvent) {
     const addressLimit = Number(process.env.SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX || SUBSCRIBE_ADDRESS_RATE_LIMIT_MAX);
     if (!(await checkRateLimit(`subscribe#address:${hashedEmail}`, addressLimit))) {
       logEvent('warning', 'auth_subscribe_address_rate_limited', { email_hash: hashedEmail, action });
-      return jsonResponse(429, { error: 'Too many attempts for that address. Please try again in an hour.' }, event);
+      return jsonResponse(429, { error: 'Too many tries for that address. Try again in an hour.' }, event);
     }
   }
 
@@ -933,7 +951,11 @@ async function authHandler(event: LibrarianHttpEvent) {
         ...buttondownErrorFields(error)
       });
       await recordOutcome(ledger, 'lookup_failed', buttondownErrorFields(error));
-      return jsonResponse(502, { error: 'Could not validate subscriber status right now.' }, event);
+      return jsonResponse(
+        502,
+        { error: "We couldn't check your subscription right now. Try again in a minute." },
+        event
+      );
     }
     const existingStatus = subscriberStatus(existing);
 
@@ -976,7 +998,7 @@ async function authHandler(event: LibrarianHttpEvent) {
           ...buttondownErrorFields(error)
         });
         await recordOutcome(ledger, 'reminder_failed', buttondownErrorFields(error));
-        return jsonResponse(502, { error: 'Could not send the confirmation email right now.' }, event);
+        return jsonResponse(502, { error: "We couldn't send the confirmation email. Try again in a minute." }, event);
       }
     }
 
@@ -996,7 +1018,7 @@ async function authHandler(event: LibrarianHttpEvent) {
           200,
           {
             status: 'resubscribe_unavailable',
-            error: 'That email can’t be re-added automatically — please reach out to Jamie directly.'
+            error: "We can't add that address back automatically. Email jamie@thingelstad.com and I'll take a look."
           },
           event
         );
@@ -1027,7 +1049,7 @@ async function authHandler(event: LibrarianHttpEvent) {
           ...buttondownErrorFields(error)
         });
         await recordOutcome(ledger, 'create_failed', buttondownErrorFields(error));
-        return jsonResponse(502, { error: 'Could not re-add that email right now.' }, event);
+        return jsonResponse(502, { error: "We couldn't add that address right now. Try again in a minute." }, event);
       }
     }
 
@@ -1067,7 +1089,7 @@ async function authHandler(event: LibrarianHttpEvent) {
           ...buttondownErrorFields(error)
         });
         await recordOutcome(ledger, 'create_failed', buttondownErrorFields(error));
-        return jsonResponse(502, { error: 'Could not add that email right now. Please try again in a minute.' }, event);
+        return jsonResponse(502, { error: "We couldn't add that address right now. Try again in a minute." }, event);
       }
 
       // Buttondown refused the address: it was on the list before. The
@@ -1092,8 +1114,7 @@ async function authHandler(event: LibrarianHttpEvent) {
           200,
           {
             status: 'needs_jamie',
-            error:
-              'That address was on the list before and can’t be re-added automatically. Email jamie@thingelstad.com and I’ll add you by hand.'
+            error: "We can't add that address back automatically. Email jamie@thingelstad.com and I'll take a look."
           },
           event
         );
@@ -1121,7 +1142,7 @@ async function authHandler(event: LibrarianHttpEvent) {
         502,
         {
           status: 'reminder_unavailable',
-          error: 'Could not resend the confirmation email right now. Please look for the original confirmation email.'
+          error: "We couldn't send the confirmation email again. Look for the first one."
         },
         event
       );
@@ -1138,17 +1159,17 @@ async function authHandler(event: LibrarianHttpEvent) {
     subscriber = await fetchSubscriber(email);
   } catch (error) {
     logEvent('error', 'buttondown_lookup_failed', { email_hash: hashedEmail, error_type: errorName(error) });
-    return jsonResponse(502, { error: 'Could not validate subscriber status right now.' }, event);
+    return jsonResponse(502, { error: "We couldn't check your subscription right now. Try again in a minute." }, event);
   }
 
   const status = subscriberStatus(subscriber);
   if (status === 'not_found') {
     logEvent('info', 'auth_subscriber_not_found', { email_hash: hashedEmail });
-    return jsonResponse(200, { status, message: 'That email is not subscribed. Would you like to be added?' }, event);
+    return jsonResponse(200, { status, message: "That address isn't subscribed. Want to join?" }, event);
   }
   if (status === 'unconfirmed') {
     logEvent('info', 'auth_subscriber_unconfirmed', { email_hash: hashedEmail });
-    return jsonResponse(200, { status, message: 'Please confirm your email before using Thingy.' }, event);
+    return jsonResponse(200, { status, message: 'Confirm your subscription first. The link is in your email.' }, event);
   }
   if (status === 'inactive') {
     logEvent('info', 'auth_subscriber_inactive', { email_hash: hashedEmail, firewalled: firewalled(subscriber) });
@@ -1157,7 +1178,7 @@ async function authHandler(event: LibrarianHttpEvent) {
     if (firewalled(subscriber)) {
       return jsonResponse(403, { status, under_review: true, error: UNDER_REVIEW_MESSAGE }, event);
     }
-    return jsonResponse(403, { status, error: 'That subscription is not active.' }, event);
+    return jsonResponse(403, { status, error: "That address isn't subscribed to the Weekly Thing right now." }, event);
   }
   if (source !== 'thingy') {
     // The Weekly Thing forms ask only "is this address subscribed?" and
@@ -1183,7 +1204,7 @@ async function authHandler(event: LibrarianHttpEvent) {
     });
   } catch (error) {
     logEvent('error', 'auth_magic_link_send_failed', errorFields(error, { email_hash: hashedEmail }));
-    return jsonResponse(502, { error: 'Could not send a sign-in email right now.' }, event);
+    return jsonResponse(502, { error: "We couldn't send the sign-in email. Try again in a minute." }, event);
   }
 }
 
@@ -1217,7 +1238,7 @@ export async function handleAuthRequest(
     await loadRuntimeSecrets();
   } catch {
     // Logged by the loader; nothing here may run without its keys.
-    return jsonResponse(503, { error: 'The Librarian is temporarily unavailable. Try again shortly.' }, event);
+    return jsonResponse(503, { error: 'Something went wrong on our end. Try again in a minute.' }, event);
   }
   const start = performance.now();
   const summary = eventSummary(event, context);
@@ -1230,7 +1251,7 @@ export async function handleAuthRequest(
       response = jsonResponse(
         409,
         {
-          error: 'This Thingy client uses an unsupported Librarian contract version.',
+          error: 'This page is out of date. Reload it and try again.',
           contract_version: LIBRARIAN_CONTRACT_VERSION
         },
         event

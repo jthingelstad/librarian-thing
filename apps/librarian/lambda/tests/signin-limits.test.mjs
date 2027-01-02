@@ -161,7 +161,7 @@ test('Thingy’s sign-in counts the network before anyone is looked up, and a re
     for (let i = 0; i < 20; i++) assert.equal((await ask(i)).body.status, 'not_found');
     const over = await ask(20);
     assert.equal(over.status, 429);
-    assert.match(over.body.error, /Too many sign-in emails/);
+    assert.match(over.body.error, /too many sign-in emails/);
     assert.equal(lookups, 20);
   });
 });

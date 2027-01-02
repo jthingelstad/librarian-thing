@@ -94,7 +94,7 @@ test('an ordinary unsubscribed address still reads as inactive, not under review
     const { status, body } = await postAuth({ action: 'check', email: 'gone@example.com', source: 'hero' });
     assert.equal(status, 403);
     assert.equal(body.under_review, undefined);
-    assert.equal(body.error, 'That subscription is not active.');
+    assert.equal(body.error, "That address isn't subscribed to the Weekly Thing right now.");
   });
 });
 
